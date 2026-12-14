@@ -1,0 +1,899 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  BookMarked,
+  BookOpen,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
+  LayoutDashboard,
+  Presentation,
+  Settings,
+  StickyNote,
+  Upload,
+  X,
+} from 'lucide-react'
+import {
+  checkBackendHealth,
+  fetchAnnotationsFromBackend,
+  saveAnnotationsToBackend,
+} from './api/client'
+import { CreateCourseModal, SUPPORTED_EXTENSIONS } from './components/CreateCourseModal'
+import { DashboardView } from './components/DashboardView'
+import { DocumentReader } from './components/DocumentReader'
+import { FloatingNotePad } from './components/FloatingNotePad'
+import { LibraryView } from './components/LibraryView'
+import { ManualView } from './components/ManualView'
+import { SettingsView } from './components/SettingsView'
+import { detectDocumentKind } from './lib/documents'
+import { syncDownloadDirToDesktop } from './lib/export'
+import {
+  deleteUploadedDocuments,
+  loadAllUploadedDocuments,
+  saveUploadedDocument,
+  updateUploadedDocumentMeta,
+} from './lib/localDb'
+import {
+  loadAnnotationsMap,
+  loadDocOverrides,
+  loadFolders,
+  loadSettings,
+  saveAnnotationsMap,
+  saveDocOverrides,
+  saveFolders,
+  saveSettings,
+  slugify,
+  type DocOverride,
+} from './lib/storage'
+import { runAutoIngestOnImport } from './services/ingest'
+import type {
+  AppSettings,
+  BackendHealth,
+  CourseFolder,
+  DocumentAnnotation,
+  DocumentItem,
+  DocumentKind,
+  OpenDocumentTab,
+} from './types'
+
+type ActiveView =
+  | { type: 'dashboard' }
+  | { type: 'library' }
+  | { type: 'manual' }
+  | { type: 'settings' }
+  | { type: 'doc'; docId: string }
+
+interface ToastMessage {
+  id: number
+  text: string
+  type: 'info' | 'success' | 'error'
+}
+
+const DEFAULT_COURSE_FOLDER: CourseFolder = {
+  id: 'course-mth107',
+  name: 'MTH107',
+  createdAt: '2026-12-14T00:00:00.000Z',
+}
+
+function TabKindIcon({ kind }: { kind: DocumentKind }) {
+  switch (kind) {
+    case 'image':
+      return <ImageIcon className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
+    case 'xlsx':
+      return <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
+    case 'pptx':
+      return <Presentation className="h-3.5 w-3.5 shrink-0 text-orange-400/80" />
+    case 'markdown':
+    case 'text':
+      return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-400/80" />
+    case 'epub':
+      return <BookOpen className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />
+    default:
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+  }
+}
+
+export function App() {
+  // Dashboard is the top-level gateway
+  const [activeView, setActiveView] = useState<ActiveView>({ type: 'dashboard' })
+  const [createCourseOpen, setCreateCourseOpen] = useState(false)
+  const [floatingPadOpen, setFloatingPadOpen] = useState(false)
+
+  // Global Alt+N hotkey to toggle Floating Quick-Note Pad
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        setFloatingPadOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const [folders, setFolders] = useState<CourseFolder[]>(() => {
+    const saved = loadFolders()
+    return saved !== null ? saved : [DEFAULT_COURSE_FOLDER]
+  })
+  const [activeFolderId, setActiveFolderId] = useState<string>(() => {
+    const saved = loadFolders()
+    if (saved && saved.length > 0) return saved[0].id
+    return saved === null ? DEFAULT_COURSE_FOLDER.id : ''
+  })
+
+  const [docOverrides, setDocOverrides] = useState<Record<string, DocOverride>>(() =>
+    loadDocOverrides(),
+  )
+  const [documents, setDocuments] = useState<DocumentItem[]>([])
+  const [openTabs, setOpenTabs] = useState<OpenDocumentTab[]>([])
+  const [localFileMap, setLocalFileMap] = useState<Record<string, File>>({})
+
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
+  const [annotationsMap, setAnnotationsMap] = useState<Record<string, DocumentAnnotation[]>>(() =>
+    loadAnnotationsMap(),
+  )
+  const [backendHealth, setBackendHealth] = useState<BackendHealth>({
+    online: false,
+    checkedAt: new Date().toISOString(),
+  })
+  const [checkingHealth, setCheckingHealth] = useState(false)
+  const [globalDragging, setGlobalDragging] = useState(false)
+  const [toast, setToast] = useState<ToastMessage | null>(null)
+
+  const openTabIds = useMemo(() => new Set(openTabs.map((t) => t.docId)), [openTabs])
+
+  const notify = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
+    const id = Date.now()
+    setToast({ id, text, type })
+    setTimeout(() => {
+      setToast((curr) => (curr?.id === id ? null : curr))
+    }, 3200)
+  }, [])
+
+  const refreshBackendHealth = useCallback(
+    async (url?: string) => {
+      setCheckingHealth(true)
+      try {
+        const res = await checkBackendHealth(url ?? settings.backendUrl)
+        setBackendHealth(res)
+        return res
+      } finally {
+        setCheckingHealth(false)
+      }
+    },
+    [settings.backendUrl],
+  )
+
+  useEffect(() => {
+    const init = async () => {
+      const overrides = loadDocOverrides()
+      const savedFolders = loadFolders()
+      const validFolderIds = new Set(
+        (savedFolders !== null ? savedFolders : [DEFAULT_COURSE_FOLDER]).map((f) => f.id),
+      )
+
+      let bundledDocs: DocumentItem[] = []
+      try {
+        const res = await fetch('pdfs/manifest.json')
+        if (res.ok) {
+          const rawList = (await res.json()) as Array<{
+            id: string
+            title: string
+            fileName: string
+            url: string
+            sizeBytes: number
+          }>
+          bundledDocs = rawList
+            .filter((item) => !overrides[item.id]?.deleted)
+            .map((item) => {
+              const ov = overrides[item.id]
+              const targetFolderId =
+                ov?.folderId && validFolderIds.has(ov.folderId)
+                  ? ov.folderId
+                  : DEFAULT_COURSE_FOLDER.id
+              return {
+                id: item.id,
+                folderId: targetFolderId,
+                subPath: ov?.subPath || '',
+                title: ov?.title || item.title,
+                fileName: item.fileName,
+                kind: detectDocumentKind(item.fileName),
+                url: item.url,
+                sizeBytes: item.sizeBytes,
+                ingestStatus: 'ready' as const,
+              }
+            })
+            .filter((item) => validFolderIds.has(item.folderId))
+        }
+      } catch {
+        // Ignore if manifest missing
+      }
+
+      // Restore all user-imported files & folders persisted in IndexedDB
+      const restored = await loadAllUploadedDocuments()
+      const validRestoredDocs = restored.docs
+        .filter((d) => validFolderIds.has(d.folderId) && !overrides[d.id]?.deleted)
+        .map((d) => ({
+          ...d,
+          title: overrides[d.id]?.title || d.title,
+          folderId:
+            overrides[d.id]?.folderId && validFolderIds.has(overrides[d.id]!.folderId!)
+              ? overrides[d.id]!.folderId!
+              : d.folderId,
+          subPath: overrides[d.id]?.subPath ?? d.subPath ?? '',
+        }))
+
+      setLocalFileMap(restored.fileMap)
+      setDocuments([...validRestoredDocs, ...bundledDocs])
+
+      checkBackendHealth(settings.backendUrl).then(setBackendHealth)
+      syncDownloadDirToDesktop(settings.downloadDir)
+    }
+    init()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const currentDocId = activeView.type === 'doc' ? activeView.docId : null
+  useEffect(() => {
+    if (!currentDocId || !backendHealth.online || !backendHealth.capabilities?.annotationsStorage) {
+      return
+    }
+    fetchAnnotationsFromBackend(settings, currentDocId)
+      .then((remote) => {
+        if (remote.length > 0) {
+          setAnnotationsMap((prev) => {
+            const next = { ...prev, [currentDocId]: remote }
+            saveAnnotationsMap(next)
+            return next
+          })
+        }
+      })
+      .catch(() => {
+        // Keep local copy
+      })
+  }, [currentDocId, backendHealth.online, backendHealth.capabilities?.annotationsStorage, settings])
+
+  const updateSettings = (next: AppSettings) => {
+    setSettings(next)
+    saveSettings(next)
+    syncDownloadDirToDesktop(next.downloadDir)
+  }
+
+  const updateDocument = useCallback((docId: string, patch: Partial<DocumentItem>) => {
+    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, ...patch } : d)))
+    updateUploadedDocumentMeta(docId, patch)
+  }, [])
+
+  const patchDocOverrides = (patches: Record<string, Partial<DocOverride>>) => {
+    setDocOverrides((prev) => {
+      const next = { ...prev }
+      for (const [id, p] of Object.entries(patches)) {
+        next[id] = { ...(next[id] ?? {}), ...p }
+      }
+      saveDocOverrides(next)
+      return next
+    })
+  }
+
+  const handleChangeAnnotations = useCallback(
+    (docId: string, nextList: DocumentAnnotation[]) => {
+      setAnnotationsMap((prev) => {
+        const next = { ...prev, [docId]: nextList }
+        saveAnnotationsMap(next)
+        return next
+      })
+      if (backendHealth.online && backendHealth.capabilities?.annotationsStorage) {
+        saveAnnotationsToBackend(settings, docId, nextList).catch(() => {
+          // Local copy persisted
+        })
+      }
+    },
+    [backendHealth, settings],
+  )
+
+  const handleImportFiles = async (
+    folderId: string,
+    files: FileList | File[],
+    options?: { baseSubPath?: string; stripRootFolder?: boolean },
+  ) => {
+    const rawFiles = Array.from(files)
+    const validFiles = rawFiles.filter((f) => {
+      const ext = f.name.toLowerCase().split('.').pop() ?? ''
+      return SUPPORTED_EXTENSIONS.has(ext)
+    })
+
+    if (validFiles.length === 0) {
+      notify('未检测到支持的文档格式', 'info')
+      return
+    }
+
+    const baseSub = (options?.baseSubPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const stripRoot = Boolean(options?.stripRootFolder)
+
+    const created: Array<{ item: DocumentItem; file: File }> = []
+    const newMap: Record<string, File> = {}
+    const discoveredSubfolders = new Set<string>()
+
+    for (const file of validFiles) {
+      const kind = detectDocumentKind(file.name)
+      const baseTitle = file.name.replace(/\.[^.]+$/, '')
+      const id = `local-${slugify(baseTitle)}-${Date.now()}-${Math.floor(Math.random() * 10000)}`
+      const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || ''
+      newMap[id] = file
+
+      // Preserve exact original subfolder structure!
+      let derivedSub = ''
+      if (relPath) {
+        const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean)
+        if (parts.length > 1) {
+          const dirParts = stripRoot ? parts.slice(1, -1) : parts.slice(0, -1)
+          derivedSub = dirParts.join('/')
+        }
+      }
+      const finalSubPath = [baseSub, derivedSub].filter(Boolean).join('/')
+      if (finalSubPath) discoveredSubfolders.add(finalSubPath)
+
+      const item: DocumentItem = {
+        id,
+        folderId,
+        subPath: finalSubPath,
+        title: baseTitle,
+        fileName: file.name,
+        relativePath: relPath || undefined,
+        kind,
+        url: '',
+        objectUrl: kind === 'image' ? URL.createObjectURL(file) : undefined,
+        sizeBytes: file.size,
+        isLocalUpload: true,
+        ingestStatus: 'processing',
+        ingestMessage: '自动解析中...',
+      }
+      created.push({ item, file })
+    }
+
+    if (discoveredSubfolders.size > 0) {
+      setFolders((prev) => {
+        const next = prev.map((f) => {
+          if (f.id !== folderId) return f
+          const merged = Array.from(new Set([...(f.subfolders ?? []), ...discoveredSubfolders]))
+          return { ...f, subfolders: merged }
+        })
+        saveFolders(next)
+        return next
+      })
+    }
+
+    setLocalFileMap((prev) => ({ ...prev, ...newMap }))
+    setDocuments((prev) => [...created.map((c) => c.item), ...prev])
+    notify(
+      discoveredSubfolders.size > 0
+        ? `已导入 ${created.length} 份文件（保留原目录架构并持久保存）`
+        : `已导入 ${created.length} 份文件（已持久保存）`,
+      'success',
+    )
+
+    // Persist uploaded binaries + metadata to IndexedDB so closing QuickStart never loses them
+    for (const { item, file } of created) {
+      await saveUploadedDocument(item, file)
+    }
+
+    for (const { item, file } of created) {
+      const result = await runAutoIngestOnImport(item, file, settings, backendHealth, (msg) => {
+        updateDocument(item.id, { ingestStatus: 'processing', ingestMessage: msg })
+      })
+      updateDocument(item.id, result)
+    }
+  }
+
+  const handleCreateCourseSubmit = async ({
+    name,
+    description,
+    files,
+  }: {
+    name: string
+    description: string
+    files: File[]
+  }) => {
+    const folder: CourseFolder = {
+      id: `course-${slugify(name)}-${Date.now()}`,
+      name,
+      description: description || undefined,
+      note: '',
+      subfolders: [],
+      createdAt: new Date().toISOString(),
+    }
+    setFolders((prev) => {
+      const next = [...prev, folder]
+      saveFolders(next)
+      return next
+    })
+    setActiveFolderId(folder.id)
+    setActiveView({ type: 'library' })
+
+    if (files.length > 0) {
+      await handleImportFiles(folder.id, files, { baseSubPath: '', stripRootFolder: true })
+    } else {
+      notify(`已创建课程「${name}」`, 'success')
+    }
+  }
+
+  const handleCreateSubfolder = (folderId: string, fullSubPath: string) => {
+    const clean = fullSubPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    if (!clean) return
+    setFolders((prev) => {
+      const next = prev.map((f) => {
+        if (f.id !== folderId) return f
+        const merged = Array.from(new Set([...(f.subfolders ?? []), clean]))
+        return { ...f, subfolders: merged }
+      })
+      saveFolders(next)
+      return next
+    })
+    notify(`已创建子目录「${clean}」`, 'success')
+  }
+
+  const handleRenameSubfolder = (folderId: string, oldSubPath: string, newSubPath: string) => {
+    const remap = (p?: string) => {
+      const clean = (p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      if (clean === oldSubPath) return newSubPath
+      if (clean.startsWith(`${oldSubPath}/`)) return `${newSubPath}${clean.slice(oldSubPath.length)}`
+      return clean
+    }
+
+    setFolders((prev) => {
+      const next = prev.map((f) => {
+        if (f.id !== folderId) return f
+        const remapped = Array.from(new Set((f.subfolders ?? []).map(remap).filter(Boolean)))
+        return { ...f, subfolders: remapped }
+      })
+      saveFolders(next)
+      return next
+    })
+
+    const overridePatch: Record<string, Partial<DocOverride>> = {}
+    setDocuments((prev) =>
+      prev.map((d) => {
+        if (d.folderId !== folderId) return d
+        const nextSub = remap(d.subPath)
+        if (nextSub !== (d.subPath || '')) {
+          overridePatch[d.id] = { subPath: nextSub }
+          return { ...d, subPath: nextSub }
+        }
+        return d
+      }),
+    )
+    if (Object.keys(overridePatch).length > 0) patchDocOverrides(overridePatch)
+    notify('已重命名子目录', 'success')
+  }
+
+  const handleDeleteSubfolder = (folderId: string, targetSubPath: string) => {
+    const matches = (p?: string) => {
+      const clean = (p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      return clean === targetSubPath || clean.startsWith(`${targetSubPath}/`)
+    }
+
+    setFolders((prev) => {
+      const next = prev.map((f) => {
+        if (f.id !== folderId) return f
+        return { ...f, subfolders: (f.subfolders ?? []).filter((sp) => !matches(sp)) }
+      })
+      saveFolders(next)
+      return next
+    })
+
+    const doomedIds = documents
+      .filter((d) => d.folderId === folderId && matches(d.subPath))
+      .map((d) => d.id)
+    if (doomedIds.length > 0) {
+      handleDeleteDocs(doomedIds)
+    } else {
+      notify('已删除子目录', 'info')
+    }
+  }
+
+  const handleUpdateFolder = (folderId: string, patch: Partial<CourseFolder>) => {
+    setFolders((prev) => {
+      const next = prev.map((f) =>
+        f.id === folderId ? { ...f, ...patch, updatedAt: new Date().toISOString() } : f,
+      )
+      saveFolders(next)
+      return next
+    })
+  }
+
+  const handleDeleteFolder = (folderId: string) => {
+    const remaining = folders.filter((f) => f.id !== folderId)
+    const deletedDocs = documents.filter((d) => d.folderId === folderId)
+    const deletedDocIds = new Set(deletedDocs.map((d) => d.id))
+
+    const overridePatch: Record<string, Partial<DocOverride>> = {}
+    const uploadedToDelete: string[] = []
+    for (const d of deletedDocs) {
+      if (!d.isLocalUpload) overridePatch[d.id] = { deleted: true }
+      else uploadedToDelete.push(d.id)
+    }
+    if (Object.keys(overridePatch).length > 0) patchDocOverrides(overridePatch)
+    if (uploadedToDelete.length > 0) deleteUploadedDocuments(uploadedToDelete)
+
+    setFolders(remaining)
+    saveFolders(remaining)
+    if (activeFolderId === folderId) {
+      setActiveFolderId(remaining[0]?.id ?? '')
+    }
+    setDocuments((prev) => prev.filter((d) => d.folderId !== folderId))
+    setOpenTabs((prev) => prev.filter((t) => !deletedDocIds.has(t.docId)))
+    if (activeView.type === 'doc' && deletedDocIds.has(activeView.docId)) {
+      setActiveView({ type: 'library' })
+    }
+    notify('已删除课程文件夹', 'info')
+  }
+
+  const handleOpenDoc = useCallback((doc: DocumentItem) => {
+    setOpenTabs((prev) => {
+      if (prev.some((t) => t.docId === doc.id)) return prev
+      return [...prev, { docId: doc.id, title: doc.title, kind: doc.kind }]
+    })
+    setActiveView({ type: 'doc', docId: doc.id })
+  }, [])
+
+  const handleCloseTab = useCallback((docId: string) => {
+    setOpenTabs((prev) => {
+      const idx = prev.findIndex((t) => t.docId === docId)
+      const next = prev.filter((t) => t.docId !== docId)
+      setActiveView((curr) => {
+        if (curr.type !== 'doc' || curr.docId !== docId) return curr
+        if (next.length === 0) return { type: 'library' }
+        const fallback = next[Math.min(idx, next.length - 1)]
+        return { type: 'doc', docId: fallback.docId }
+      })
+      return next
+    })
+  }, [])
+
+  const handleRenameDoc = (docId: string, title: string) => {
+    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, title } : d)))
+    setOpenTabs((prev) => prev.map((t) => (t.docId === docId ? { ...t, title } : t)))
+    patchDocOverrides({ [docId]: { title } })
+    notify('已重命名', 'success')
+  }
+
+  const handleMoveDocs = (docIds: string[], targetFolderId: string, targetSubPath = '') => {
+    const idSet = new Set(docIds)
+    const cleanSub = targetSubPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    setDocuments((prev) =>
+      prev.map((d) =>
+        idSet.has(d.id) ? { ...d, folderId: targetFolderId, subPath: cleanSub } : d,
+      ),
+    )
+    const patches: Record<string, Partial<DocOverride>> = {}
+    for (const id of docIds) patches[id] = { folderId: targetFolderId, subPath: cleanSub }
+    patchDocOverrides(patches)
+    const targetName = folders.find((f) => f.id === targetFolderId)?.name ?? '目标课程'
+    const locLabel = cleanSub ? `${targetName}/${cleanSub}` : targetName
+    notify(`已移动 ${docIds.length} 个文件至「${locLabel}」`, 'success')
+  }
+
+  const handleDeleteDocs = (docIds: string[]) => {
+    const idSet = new Set(docIds)
+    const patches: Record<string, Partial<DocOverride>> = {}
+    const uploadedToDelete: string[] = []
+    for (const id of docIds) {
+      const doc = documents.find((d) => d.id === id)
+      if (doc && !doc.isLocalUpload) patches[id] = { deleted: true }
+      else if (doc?.isLocalUpload) uploadedToDelete.push(id)
+    }
+    if (Object.keys(patches).length > 0) patchDocOverrides(patches)
+    if (uploadedToDelete.length > 0) deleteUploadedDocuments(uploadedToDelete)
+
+    setDocuments((prev) => prev.filter((d) => !idSet.has(d.id)))
+    setOpenTabs((prev) => {
+      const next = prev.filter((t) => !idSet.has(t.docId))
+      setActiveView((curr) => {
+        if (curr.type === 'doc' && idSet.has(curr.docId)) {
+          return next.length > 0 ? { type: 'doc', docId: next[0].docId } : { type: 'library' }
+        }
+        return curr
+      })
+      return next
+    })
+    notify(`已删除 ${docIds.length} 条文件记录`, 'info')
+  }
+
+  const handleEnterModule = (moduleId: string) => {
+    if (moduleId === 'library') setActiveView({ type: 'library' })
+    else if (moduleId === 'manual') setActiveView({ type: 'manual' })
+    else if (moduleId === 'settings') setActiveView({ type: 'settings' })
+  }
+
+  const getFolderName = (folderId: string) =>
+    folders.find((f) => f.id === folderId)?.name ?? '学习笔记'
+
+  void docOverrides
+
+  const activeCourseForPad = folders.find((f) => f.id === activeFolderId) ?? folders[0] ?? null
+
+  const handleAppendQuickNoteToCourse = (markdown: string) => {
+    if (!activeCourseForPad) return
+    const existing = (activeCourseForPad.note || '').trim()
+    const nextNote = existing ? `${existing}\n\n${markdown}` : markdown
+    handleUpdateFolder(activeCourseForPad.id, { note: nextNote })
+  }
+
+  // Render Dashboard when on 'dashboard'
+  if (activeView.type === 'dashboard') {
+    return (
+      <>
+        <DashboardView
+          folders={folders}
+          documents={documents}
+          annotationsMap={annotationsMap}
+          backendHealth={backendHealth}
+          floatingPadOpen={floatingPadOpen}
+          onToggleFloatingPad={() => setFloatingPadOpen((v) => !v)}
+          onEnterModule={handleEnterModule}
+          onOpenFolderDirect={(folderId) => {
+            setActiveFolderId(folderId)
+            setActiveView({ type: 'library' })
+          }}
+        />
+        <FloatingNotePad
+          open={floatingPadOpen}
+          settings={settings}
+          onClose={() => setFloatingPadOpen(false)}
+          activeCourseName={activeCourseForPad?.name}
+          onAppendToCourseNote={activeCourseForPad ? handleAppendQuickNoteToCourse : undefined}
+          onNotify={notify}
+        />
+      </>
+    )
+  }
+
+  return (
+    <div
+      className="relative flex min-h-screen flex-col bg-[#0c0e12] text-zinc-100"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setGlobalDragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setGlobalDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setGlobalDragging(false)
+        if (activeFolderId && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          handleImportFiles(activeFolderId, e.dataTransfer.files)
+        }
+      }}
+    >
+      {/* Global Drag Overlay */}
+      {globalDragging && (
+        <div
+          onDragLeave={() => setGlobalDragging(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/85 backdrop-blur-sm"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-zinc-500 bg-zinc-900/95 px-10 py-8 text-center">
+            <Upload className="h-7 w-7 text-zinc-200" />
+            <p className="text-sm font-semibold text-white">
+              添加到「{getFolderName(activeFolderId)}」
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Top Production Bar: Dashboard Valve + Learning Notes Tab (+ Open Doc Tabs) | Parallel Manual & Settings */}
+      <header className="sticky top-0 z-30 flex h-12 items-end justify-between border-b border-zinc-800/90 bg-[#090b0f] px-3 pt-1.5">
+        <div className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto">
+          {/* Return to Dashboard */}
+          <button
+            onClick={() => setActiveView({ type: 'dashboard' })}
+            className="mb-1.5 mr-1 flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
+            title="返回 Dashboard"
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Dashboard</span>
+          </button>
+
+          {/* Learning Notes / Library Tab */}
+          <button
+            onClick={() => setActiveView({ type: 'library' })}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-t-lg border border-b-0 px-3 py-2 text-xs font-medium transition ${
+              activeView.type === 'library'
+                ? 'border-zinc-800 bg-[#0c0e12] text-zinc-100'
+                : 'border-transparent text-zinc-400 hover:bg-zinc-900/70 hover:text-zinc-200'
+            }`}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>学习笔记</span>
+          </button>
+
+          {/* Open Document Process Tabs */}
+          {openTabs.map((tab) => {
+            const isActive = activeView.type === 'doc' && activeView.docId === tab.docId
+            return (
+              <div
+                key={tab.docId}
+                onClick={() => setActiveView({ type: 'doc', docId: tab.docId })}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault()
+                    handleCloseTab(tab.docId)
+                  }
+                }}
+                className={`group flex max-w-[200px] shrink-0 cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3 py-2 text-xs transition ${
+                  isActive
+                    ? 'border-zinc-800 bg-[#111318] text-zinc-100'
+                    : 'border-transparent bg-transparent text-zinc-400 hover:bg-zinc-900/70 hover:text-zinc-200'
+                }`}
+                title={tab.title}
+              >
+                <TabKindIcon kind={tab.kind} />
+                <span className="truncate font-medium">{tab.title}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleCloseTab(tab.docId)
+                  }}
+                  className="ml-0.5 rounded p-0.5 text-zinc-500 opacity-70 transition hover:bg-zinc-700/80 hover:text-zinc-100 group-hover:opacity-100"
+                  title="关闭标签页"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Right Parallel Core Modules: QuickNote | Manual | Settings */}
+        <div className="mb-1.5 ml-2 flex shrink-0 items-center gap-1.5">
+          <button
+            onClick={() => setFloatingPadOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              floatingPadOpen
+                ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+            }`}
+            title="打开/关闭随手记浮窗 (Alt+N)"
+          >
+            <StickyNote className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden sm:inline">随手记</span>
+          </button>
+
+          <button
+            onClick={() => setActiveView({ type: 'manual' })}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              activeView.type === 'manual'
+                ? 'border-zinc-700 bg-zinc-800 text-zinc-100'
+                : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+            }`}
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">使用手册</span>
+          </button>
+
+          <button
+            onClick={() => setActiveView({ type: 'settings' })}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              activeView.type === 'settings'
+                ? 'border-zinc-700 bg-zinc-800 text-zinc-100'
+                : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                backendHealth.online ? 'bg-emerald-400' : 'bg-zinc-500'
+              }`}
+            />
+            <Settings className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">设置</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="relative flex-1">
+        {activeView.type === 'library' && (
+          <LibraryView
+            folders={folders}
+            activeFolderId={activeFolderId}
+            documents={documents}
+            openTabIds={openTabIds}
+            annotationsMap={annotationsMap}
+            settings={settings}
+            onSelectFolder={setActiveFolderId}
+            onOpenCreateCourseModal={() => setCreateCourseOpen(true)}
+            onUpdateFolder={handleUpdateFolder}
+            onDeleteFolder={handleDeleteFolder}
+            onCreateSubfolder={handleCreateSubfolder}
+            onRenameSubfolder={handleRenameSubfolder}
+            onDeleteSubfolder={handleDeleteSubfolder}
+            onOpenDoc={handleOpenDoc}
+            onRenameDoc={handleRenameDoc}
+            onMoveDocs={handleMoveDocs}
+            onDeleteDocs={handleDeleteDocs}
+            onImportFiles={handleImportFiles}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView.type === 'manual' && <ManualView />}
+
+        {activeView.type === 'settings' && (
+          <SettingsView
+            settings={settings}
+            backendHealth={backendHealth}
+            onUpdateSettings={updateSettings}
+            onCheckHealth={async () => {
+              const res = await refreshBackendHealth()
+              notify(
+                res.online ? `已连接本地后端 (${settings.backendUrl})` : '未检测到本地后端',
+                res.online ? 'success' : 'info',
+              )
+            }}
+            isCheckingHealth={checkingHealth}
+          />
+        )}
+
+        {openTabs.map((tab) => {
+          const doc = documents.find((d) => d.id === tab.docId)
+          if (!doc) return null
+          const isVisible = activeView.type === 'doc' && activeView.docId === tab.docId
+          return (
+            <div key={tab.docId} className={isVisible ? 'block' : 'hidden'}>
+              <DocumentReader
+                folderName={getFolderName(doc.folderId)}
+                activeDoc={doc}
+                localFile={localFileMap[doc.id]}
+                annotations={annotationsMap[doc.id] ?? []}
+                settings={settings}
+                backendHealth={backendHealth}
+                onUpdateDocument={updateDocument}
+                onChangeAnnotations={handleChangeAnnotations}
+                onOpenSettings={() => setActiveView({ type: 'settings' })}
+                onNotify={notify}
+              />
+            </div>
+          )
+        })}
+      </main>
+
+      {/* Course Creation Modal (inside Learning Notes module) */}
+      <CreateCourseModal
+        open={createCourseOpen}
+        onClose={() => setCreateCourseOpen(false)}
+        onSubmit={handleCreateCourseSubmit}
+      />
+
+      {/* Global Floating Quick-Note & Pen Sketchpad */}
+      <FloatingNotePad
+        open={floatingPadOpen}
+        settings={settings}
+        onClose={() => setFloatingPadOpen(false)}
+        activeCourseName={activeCourseForPad?.name}
+        onAppendToCourseNote={activeCourseForPad ? handleAppendQuickNoteToCourse : undefined}
+        onNotify={notify}
+      />
+
+      {/* Minimal Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
+            toast.type === 'success'
+              ? 'border-emerald-500/30 bg-zinc-900/95 text-emerald-300'
+              : toast.type === 'error'
+                ? 'border-rose-500/30 bg-zinc-900/95 text-rose-300'
+                : 'border-zinc-700 bg-zinc-900/95 text-zinc-200'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default App

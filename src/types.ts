@@ -1,0 +1,98 @@
+export type ModuleId = 'library' | 'settings' | string
+
+export type DocumentKind =
+  | 'pdf'
+  | 'docx'
+  | 'pptx'
+  | 'xlsx'
+  | 'image'
+  | 'markdown'
+  | 'text'
+  | 'epub'
+  | 'other'
+
+export type HighlightColor = 'yellow' | 'blue' | 'green' | 'pink' | 'purple'
+
+export interface NormalizedRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export interface DocumentAnnotation {
+  id: string
+  docId: string
+  pageNumber: number
+  quote: string
+  comment: string
+  color: HighlightColor
+  rects: NormalizedRect[]
+  textOffset?: { start: number; end: number }
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CourseFolder {
+  id: string
+  name: string
+  description?: string
+  note?: string
+  /** Explicitly created or imported empty subfolder paths (POSIX-style, e.g. "Lectures/Week1") */
+  subfolders?: string[]
+  createdAt: string
+  updatedAt?: string
+}
+
+export interface DocumentItem {
+  id: string
+  folderId: string
+  /** Nested subfolder path inside the course ("" = course root, e.g. "Lectures/Week1") */
+  subPath?: string
+  title: string
+  fileName: string
+  relativePath?: string
+  kind: DocumentKind
+  url: string
+  sizeBytes: number
+  isLocalUpload?: boolean
+  objectUrl?: string
+  rawText?: string
+  ingestStatus?: 'idle' | 'processing' | 'ready' | 'needs-backend'
+  ingestMessage?: string
+  extractedPages?: Record<number, string>
+}
+
+export interface OpenDocumentTab {
+  docId: string
+  title: string
+  kind: DocumentKind
+}
+
+export type TranslationProvider = 'backend' | 'free-google' | 'free-mymemory' | 'openai-compatible'
+export type OcrLanguage = 'eng' | 'chi_sim' | 'eng+chi_sim'
+
+export interface AppSettings {
+  downloadDir: string
+  backendUrl: string
+  preferBackend: boolean
+  translationProvider: TranslationProvider
+  targetLang: 'zh-CN' | 'en'
+  aiApiBaseUrl: string
+  aiApiKey: string
+  aiModel: string
+  ocrLanguage: OcrLanguage
+}
+
+export interface BackendHealth {
+  online: boolean
+  version?: string
+  capabilities?: {
+    documentParsing: boolean
+    ocr: boolean
+    translation: boolean
+    annotationsStorage: boolean
+  }
+  checkedAt: string
+  error?: string
+}

@@ -1,0 +1,344 @@
+import { useState } from 'react'
+import {
+  CheckCircle2,
+  FolderOpen,
+  FolderOutput,
+  Plug,
+  RefreshCw,
+  RotateCcw,
+  Server,
+  SlidersHorizontal,
+  XCircle,
+} from 'lucide-react'
+import { getDesktopBridge, openDownloadFolder, pickDownloadFolder } from '../lib/export'
+import { BUILTIN_TOOLS } from '../services/registry'
+import type { AppSettings, BackendHealth } from '../types'
+
+interface SettingsViewProps {
+  settings: AppSettings
+  backendHealth: BackendHealth
+  onUpdateSettings: (next: AppSettings) => void
+  onCheckHealth: () => Promise<void>
+  isCheckingHealth: boolean
+}
+
+export function SettingsView({
+  settings,
+  backendHealth,
+  onUpdateSettings,
+  onCheckHealth,
+  isCheckingHealth,
+}: SettingsViewProps) {
+  const [section, setSection] = useState<'general' | 'translation' | 'backend' | 'tools'>(
+    'general',
+  )
+  const isDesktop = Boolean(getDesktopBridge()?.isDesktop)
+
+  const tabs = [
+    { id: 'general', label: '下载与导出位置', icon: FolderOutput },
+    { id: 'translation', label: '翻译与 OCR', icon: SlidersHorizontal },
+    { id: 'backend', label: '本地服务连接', icon: Server },
+    { id: 'tools', label: '引擎与扩展', icon: Plug },
+  ] as const
+
+  return (
+    <div className="mx-auto max-w-5xl px-6 py-8">
+      <div className="border-b border-zinc-800/90 pb-5">
+        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">系统设置</h1>
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-8 md:grid-cols-12">
+        {/* Left Navigation */}
+        <nav className="space-y-1 md:col-span-3">
+          {tabs.map((t) => {
+            const Icon = t.icon
+            const active = section === t.id
+            return (
+              <button
+                key={t.id}
+                onClick={() => setSection(t.id)}
+                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+                  active
+                    ? 'bg-zinc-800/90 text-zinc-100'
+                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            )
+          })}
+        </nav>
+
+        {/* Right Panel */}
+        <div className="space-y-5 md:col-span-9">
+          {section === 'general' && (
+            <div className="space-y-5 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="border-b border-zinc-800/80 pb-4">
+                <h2 className="text-sm font-semibold text-zinc-100">默认下载与导出文件夹</h2>
+              </div>
+
+              <div className="space-y-3">
+                <label className="block text-xs font-medium text-zinc-300">保存路径</label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={settings.downloadDir}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, downloadDir: e.target.value })
+                    }
+                    placeholder={isDesktop ? '默认使用系统「下载」文件夹' : '点击右侧选择导出目录'}
+                    className="min-w-[220px] flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const picked = await pickDownloadFolder(settings.downloadDir)
+                      if (picked) {
+                        onUpdateSettings({ ...settings, downloadDir: picked })
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    选择文件夹
+                  </button>
+                  {isDesktop && (
+                    <button
+                      type="button"
+                      onClick={() => openDownloadFolder(settings.downloadDir)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
+                    >
+                      打开目录
+                    </button>
+                  )}
+                  {settings.downloadDir && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, downloadDir: '' })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 px-2.5 py-2 text-xs text-zinc-400 hover:text-zinc-200"
+                      title="恢复默认目录"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      默认
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'translation' && (
+            <div className="space-y-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="border-b border-zinc-800/80 pb-4">
+                <h2 className="text-sm font-semibold text-zinc-100">翻译与 OCR 偏好</h2>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs text-zinc-400">划词翻译引擎</label>
+                  <select
+                    value={settings.translationProvider}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        translationProvider: e.target.value as AppSettings['translationProvider'],
+                      })
+                    }
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                  >
+                    <option value="backend">本地离线服务</option>
+                    <option value="free-google">Google 翻译 (免 Key)</option>
+                    <option value="free-mymemory">MyMemory (免 Key)</option>
+                    <option value="openai-compatible">自定义 OpenAI 兼容 API</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs text-zinc-400">目标语言</label>
+                  <select
+                    value={settings.targetLang}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        targetLang: e.target.value as AppSettings['targetLang'],
+                      })
+                    }
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs text-zinc-400">OCR 识别语言</label>
+                <select
+                  value={settings.ocrLanguage}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      ocrLanguage: e.target.value as AppSettings['ocrLanguage'],
+                    })
+                  }
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                >
+                  <option value="eng+chi_sim">中英混合</option>
+                  <option value="eng">纯英文</option>
+                  <option value="chi_sim">简体中文</option>
+                </select>
+              </div>
+
+              <div className="space-y-3 border-t border-zinc-800/80 pt-4">
+                <p className="text-xs font-medium text-zinc-300">
+                  自定义 API（可选，支持 OpenAI / DeepSeek / Ollama）
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    value={settings.aiApiBaseUrl}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, aiApiBaseUrl: e.target.value })
+                    }
+                    placeholder="https://api.openai.com/v1"
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                  />
+                  <input
+                    value={settings.aiModel}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, aiModel: e.target.value })
+                    }
+                    placeholder="gpt-4o-mini"
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                  />
+                </div>
+                <input
+                  type="password"
+                  value={settings.aiApiKey}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, aiApiKey: e.target.value })
+                  }
+                  placeholder="API Key"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                />
+              </div>
+            </div>
+          )}
+
+          {section === 'backend' && (
+            <div className="space-y-5 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-4">
+                <h2 className="text-sm font-semibold text-zinc-100">本地增强服务</h2>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                    backendHealth.online
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      backendHealth.online ? 'bg-emerald-400' : 'bg-zinc-500'
+                    }`}
+                  />
+                  {backendHealth.online ? `已连接 (v${backendHealth.version})` : '未连接'}
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                    服务地址
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      value={settings.backendUrl}
+                      onChange={(e) =>
+                        onUpdateSettings({ ...settings, backendUrl: e.target.value })
+                      }
+                      placeholder="http://localhost:8000"
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
+                    />
+                    <button
+                      onClick={onCheckHealth}
+                      disabled={isCheckingHealth}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isCheckingHealth ? 'animate-spin' : ''}`} />
+                      检测
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3.5 py-3">
+                  <span className="text-xs font-medium text-zinc-200">
+                    服务在线时优先启用本地解析与翻译
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.preferBackend}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, preferBackend: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded border-zinc-700 bg-zinc-900"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                  {(
+                    [
+                      ['documentParsing', '全格式文档解析'],
+                      ['ocr', '高精度离线 OCR'],
+                      ['translation', '本地高速翻译'],
+                      ['annotationsStorage', '本地数据库同步'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const ok = Boolean(backendHealth.online && backendHealth.capabilities?.[key])
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/50 px-3 py-2 text-xs text-zinc-300"
+                      >
+                        {ok ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-zinc-600" />
+                        )}
+                        <span>{label}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'tools' && (
+            <div className="space-y-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="border-b border-zinc-800/80 pb-4">
+                <h2 className="text-sm font-semibold text-zinc-100">已接入引擎</h2>
+              </div>
+
+              <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-zinc-950/60">
+                {BUILTIN_TOOLS.map((tool) => (
+                  <div key={tool.id} className="flex items-start justify-between gap-4 p-3.5 text-xs">
+                    <div>
+                      <span className="font-medium text-zinc-100">{tool.name}</span>
+                      <p className="mt-1 text-zinc-400">{tool.description}</p>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400">
+                      {tool.mode === 'local-browser'
+                        ? '内置'
+                        : tool.mode === 'backend-api'
+                          ? '本地服务'
+                          : '在线'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
