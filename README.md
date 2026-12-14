@@ -1,196 +1,151 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="QuickStart Banner" width="100%" />
+<img src="docs/assets/banner.svg" alt="QuickStart — 一个窗口，读完一整门课" width="100%" />
 
 <br />
 
 <p>
-  <img src="https://img.shields.io/badge/React-19-18181b?style=flat-square&logo=react&logoColor=38bdf8" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-Strict-18181b?style=flat-square&logo=typescript&logoColor=60a5fa" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-8-18181b?style=flat-square&logo=vite&logoColor=a78bfa" alt="Vite" />
-  <img src="https://img.shields.io/badge/Electron-Desktop_.exe-18181b?style=flat-square&logo=electron&logoColor=38bdf8" alt="Electron Desktop" />
-  <img src="https://img.shields.io/badge/Tailwind_CSS-v4-18181b?style=flat-square&logo=tailwindcss&logoColor=38bdf8" alt="Tailwind CSS" />
-  <img src="https://img.shields.io/badge/Storage-Local_First-18181b?style=flat-square&color=18181b&labelColor=18181b" alt="Local First" />
+  <a href="#-为什么做-quickstart"><b>什么是 QuickStart</b></a> &nbsp;·&nbsp;
+  <a href="#-核心体验"><b>核心体验</b></a> &nbsp;·&nbsp;
+  <a href="#-谁最适合用"><b>适用场景</b></a> &nbsp;·&nbsp;
+  <a href="#-30-秒跑起来"><b>快速上手</b></a> &nbsp;·&nbsp;
+  <a href="#-快捷键一览"><b>快捷键</b></a>
 </p>
 
 <p>
-  <a href="#-核心特性">核心特性</a> &nbsp;·&nbsp;
-  <a href="#-架构与扩展">架构与扩展</a> &nbsp;·&nbsp;
-  <a href="#-快速开始">快速开始</a> &nbsp;·&nbsp;
-  <a href="#-桌面版打包">桌面版打包</a> &nbsp;·&nbsp;
-  <a href="#-后端扩展开发">后端扩展</a>
+  <img src="https://img.shields.io/badge/Platform-Windows_.exe_%7C_Web-18181b?style=flat-square&logoColor=white" alt="Platform" />
+  <img src="https://img.shields.io/badge/Format-PDF_%7C_Office_%7C_MD_%7C_IMG-18181b?style=flat-square" alt="Formats" />
+  <img src="https://img.shields.io/badge/Style-Minimalist_UI-18181b?style=flat-square" alt="Minimalist UI" />
+  <img src="https://img.shields.io/badge/React_19_%2B_Electron-TypeScript-18181b?style=flat-square&logo=react&logoColor=38bdf8" alt="Tech Stack" />
 </p>
 
 </div>
 
 ---
 
-> [!IMPORTANT]
-> **源文件 100% 只读保护**：QuickStart 中的所有文件重命名、目录整理、原位彩色高亮、批注、课程笔记与随手记草图均独立持久化在本地（`IndexedDB` + `localStorage` / 本地后端数据库），**绝不会修改或删除你硬盘上的任何源文件**。
+## 💡 为什么做 QuickStart？
 
-## ✨ 核心特性
+每次复习期末、啃英文教材或精读论文，桌面上总会同时摊开 **4 个互不相干的窗口**：
+
+> 📄 PDF 阅读器看讲义 · 🌐 翻译软件复制粘贴 · 📝 笔记软件记重点 · ✏️ 草稿纸/白板推公式
+
+更头疼的是：很多笔记工具一旦把整个课程文件夹导进去，原本整理好的 `Lectures / Tutorials / Week 1~12` 层级全被打平；想在讲义上划两道重点，还得担心把原文件改花。
+
+**QuickStart 把这整套学习动线收进一个干净、克制、零干扰的桌面窗口里**——打开软件，点「开始学习」，就能立刻进入状态。
+
+<br />
+
+<div align="center">
+  <img src="docs/assets/workflow.svg" alt="QuickStart 三步学习流" width="100%" />
+</div>
+
+---
+
+## ✨ 核心体验
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🧭 极简 Dashboard 与多标签页阅读</h3>
-      <ul>
-        <li>启动进入清爽的 <b>Dashboard 总控台</b>，平行连接「学习笔记」「使用手册」「系统设置」与可扩展模块插槽</li>
-        <li>点击任意文件即在顶栏以<b>独立标签页进程</b>打开，多文档无缝切换，独立保留页码与缩放状态</li>
-        <li>支持桌面端 <code>QuickStart.exe</code> 秒开运行，无需打开浏览器</li>
-      </ul>
+      <h3>🗂️ 整门课导入，原目录原封不动</h3>
+      <p>
+        新建课程时直接选中电脑里的课程文件夹，<b>自动提取文件夹名并预填可编辑</b>，内部所有多级子目录完整保留。支持<b>目录视图 / 全部展开</b>一键切换、面包屑导航、文件重命名、跨目录移动与批量管理。
+      </p>
     </td>
     <td width="50%" valign="top">
-      <h3>🗂️ 课程文件夹与完整原目录树</h3>
-      <ul>
-        <li>新建课程时直接选择本地文件夹，<b>自动提取文件夹名预填并可编辑</b></li>
-        <li>导入后<b>完整保留原有嵌套子目录架构</b>，支持目录视图 / 全部展开切换与面包屑导航</li>
-        <li>完整的文件管理（重命名、跨目录/跨课程移动、单选与批量删除）+ 每门课专属可编辑<b>课程总笔记</b></li>
-      </ul>
+      <h3>📑 浏览器级多标签页阅读</h3>
+      <p>
+        打开软件先进入清爽的 <b>Dashboard 总控台</b>，点开任意讲义或习题才进入阅读模式，以<b>独立标签页</b>并排打开。同时对照 Lecture Notes、Tutorial 和 Checklist，切标签页不丢页码与缩放。
+      </p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🌐 划词即时翻译 &amp; 导入自动 OCR</h3>
-      <ul>
-        <li>点击「翻译」，光标在文档中拖选哪些文字就即时翻译哪些；<b>翻译浮窗支持自由拖动</b>，不遮挡正文</li>
-        <li>OCR 静默融入导入与扫描页渲染流程，无需手动点选识别；扫描件与图片自动支持框选区域翻译</li>
-        <li>内置快速超时回退、并发分段与本地缓存，同时预留 <code>CTranslate2 / Argos</code> 本地毫秒级离线翻译接口</li>
-      </ul>
+      <h3>🌐 选哪句译哪句，译文框随手拖</h3>
+      <p>
+        点一下「翻译」，光标在文档上扫过哪些文字就立刻翻译哪些——不用复制粘贴，也不用忍受整页排版错乱。<b>翻译浮窗支持自由拖动</b>，扫到好句子还能一键存成原位高亮注释；遇到扫描版 PDF 或图片时，自动静默识别文字并支持框选翻译。
+      </p>
     </td>
     <td width="50%" valign="top">
-      <h3>🖍️ 原位彩色注释 &amp; 随手记画笔浮窗</h3>
-      <ul>
-        <li>点击「注释」拖选文字，直接在原位置叠加 <b>5 色半透明高亮</b>（暖黄 / 晴蓝 / 薄荷 / 珊瑚 / 淡紫），随时点击改色或编辑</li>
-        <li>全局单按钮「随手记」（<code>Alt + N</code>）呼出无遮罩可拖动/缩放浮窗，含<b>文字排版工具</b>与<b>钢笔 / 荧光笔 / 图形 / 橡皮擦 / 点阵画板</b></li>
-        <li>可在设置中自定义<b>默认下载与导出文件夹</b>，笔记、注释 <code>.md</code> 与画板 <code>.png</code> 一键直存指定目录</li>
-      </ul>
+      <h3>🖍️ 5 色原位高亮，随时换色编辑</h3>
+      <p>
+        点一下「注释」，拖选重点文字即可直接在原位置叠加 <b>暖黄 · 晴蓝 · 薄荷 · 珊瑚 · 淡紫</b> 5 色高亮与批注，点击高亮随时改色、改字或删除，同时保持原文档干净如初。每门课还自带<b>课程总笔记</b>，一键把整门课所有 PDF 里的批注汇总成 Markdown。
+      </p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>✏️ 全局「随手记」浮窗 &amp; 手写画板</h3>
+      <p>
+        任意页面按 <code>Alt + N</code> 或点右上角「随手记」，呼出不打断阅读的独立浮窗：<b>文字模式</b>支持标题/加粗/待办/公式排版，一键存入课程笔记；<b>画笔模式</b>内置钢笔、荧光笔、直线、箭头、矩形、橡皮擦、6 色笔触与点阵/方格底纹，支持半透明悬浮和导出 PNG。
+      </p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>📂 开箱即用，导出直达指定文件夹</h3>
+      <p>
+        支持打包为独立 Windows 桌面应用 <code>QuickStart.exe</code>，秒开运行。添加的课程、文件、注释与草图自动保存不丢失；可在设置中直接指定默认导出目录，笔记 <code>.md</code> 与画板 <code>.png</code> 一键落盘。
+      </p>
     </td>
   </tr>
 </table>
 
 ---
 
-## 🏗️ 架构与扩展
+## 🎯 谁最适合用？
 
-QuickStart 采用**“冻结 UI/UX 设计层 + 插件化注册表 + 解耦后端契约”**架构，方便持续接入新页面与外部解析/OCR/翻译工具：
-
-```mermaid
-flowchart LR
-  subgraph UI["Frontend UI / UX (React + Vite + Electron)"]
-    Dash["Dashboard 总控台<br/>src/services/modules.ts"]
-    Lib["学习笔记 / 课程目录树<br/>LibraryView + IndexedDB"]
-    Reader["多标签页文档阅读器<br/>划词翻译 · 原位 5 色注释"]
-    Pad["随手记浮窗 (Alt+N)<br/>文字排版 · 手写画板"]
-    Manual["使用手册 & 系统设置<br/>自定义导出目录"]
-    Dash --> Lib --> Reader
-    Dash --> Manual
-  end
-
-  subgraph Bridge["Pluggable Tool & API Layer"]
-    Reg["Tool Registry<br/>src/services/registry.ts"]
-    Client["Typed REST Client<br/>src/api/client.ts"]
-  end
-
-  subgraph Backend["Local Backend Service (server/)"]
-    Parse["全格式解析器<br/>PDF / Office / EPUB"]
-    OCR["离线高精度 OCR<br/>RapidOCR / PaddleOCR"]
-    Trans["极速离线翻译<br/>CTranslate2 / Opus-MT"]
-    DB["本地持久化<br/>SQLite / Files"]
-  end
-
-  Reader --> Client
-  Lib --> Client
-  Client -. "http://localhost:8000" .-> Backend
-  Reg --- Client
-```
-
-<details>
-<summary><b>📄 查看支持的文档格式与快捷键一览</b></summary>
-<br />
-
-| 类型 | 支持扩展名 | 默认处理方式 |
-| :--- | :--- | :--- |
-| **PDF** | `.pdf` | 内置 PDF.js 高清渲染 + 可选文字层，扫描页自动 OCR |
-| **图片** | `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp` | 缩放预览 + 导入自动 OCR + 框选区域翻译/高亮 |
-| **文本 / 笔记** | `.md`, `.markdown`, `.txt`, `.html`, `.json`, `.tex` | 直接阅读、划词翻译与原位彩色高亮 |
-| **Office / 电子书** | `.docx`, `.doc`, `.pptx`, `.ppt`, `.xlsx`, `.xls`, `.csv`, `.epub` | 接入 `server/` 本地后端后导入自动分页解析 |
-
-| 快捷键 / 手势 | 作用 |
+| 场景 | QuickStart 怎么帮你省时间 |
 | :--- | :--- |
-| `Alt + N` | 全局唤出 / 收起「随手记」文字与画笔浮窗 |
-| `Esc` | 关闭翻译/注释浮窗，或退出当前工具回到浏览模式 |
-| 鼠标中键点击标签页 | 快速关闭已打开的文档标签页 |
-| 全局拖放文件 | 直接导入到当前选中的课程与子目录 |
-
-</details>
-
-<details>
-<summary><b>📁 查看项目目录结构</b></summary>
-<br />
-
-```text
-QuickStart/
-├── electron/                 # Electron 桌面外壳（固定端口本地托管 + 原生文件导出 IPC）
-│   ├── main.mjs
-│   └── preload.cjs
-├── src/
-│   ├── api/client.ts         # 标准前后端 REST 接口契约
-│   ├── services/
-│   │   ├── modules.ts        # Dashboard 可扩展模块注册表（非写死）
-│   │   ├── registry.ts       # 插件化工具注册表（解析 / OCR / 翻译 / 存储）
-│   │   └── ingest.ts         # 导入自动解析与后台 OCR 管道
-│   ├── lib/
-│   │   ├── localDb.ts        # IndexedDB 本地文件与目录持久化
-│   │   ├── export.ts         # 桌面原生目录导出 & 浏览器回退适配器
-│   │   ├── pdf.ts            # PDF.js 渲染与可选文字层引擎
-│   │   ├── ocr.ts            # 本地 Tesseract.js OCR 回退引擎
-│   │   └── translate.ts      # 并发分段 + 快速超时回退 + 内存缓存翻译层
-│   └── components/
-│       ├── DashboardView.tsx
-│       ├── LibraryView.tsx
-│       ├── DocumentReader.tsx
-│       ├── FloatingNotePad.tsx
-│       ├── CreateCourseModal.tsx
-│       ├── ManualView.tsx
-│       └── SettingsView.tsx
-├── docs/
-│   ├── assets/banner.svg     # README 视觉头图
-│   └── CODEX_HANDOFF.md      # 给 Codex 的后端与工具架构交接规范
-└── AGENTS.md                 # UI/UX 冻结边界与 Codex 协作协议
-```
-
-</details>
+| **🎓 大学生期末 / 考研复习** | 一门课一个文件夹，保留讲义与作业层级；多标签页对照刷题，重点直接 5 色高亮，考前一键把全课批注汇总成复习提纲 |
+| **📖 外文论文 / 全英教材精读** | 遇到长难句直接光标划词即译，译文浮窗拖到旁边对照读，一键转为原位注释，告别频繁切窗复制 |
+| **🧮 理工科公式推导与草稿** | 随时 `Alt + N` 呼出点阵画板，钢笔 + 荧光笔 + 箭头随手画推导草图，可半透明贴在 PDF 旁边对照写 |
 
 ---
 
-## 🚀 快速开始
+## 🚀 30 秒跑起来
 
-### 网页开发模式
+### 方式一：本地开发 / 浏览器体验
 
 ```bash
+git clone https://github.com/aries444444/QuickStart.git
+cd QuickStart
 npm install
 npm run dev
 ```
 
-启动后访问 `http://localhost:5173`。
+打开浏览器访问 `http://localhost:5173` 即可开始使用。
 
-### 桌面版打包
+### 方式二：打包成 Windows 独立桌面软件（`.exe`）
 
 ```bash
 npm run desktop:build
 ```
 
-打包完成后，直接双击根目录的 `QuickStart.exe`（或 `release/win-unpacked/QuickStart.exe`）即可秒开独立桌面窗口。
+构建完成后，直接运行生成的 `release/win-unpacked/QuickStart.exe` 即可独立窗口启动，无需再开浏览器。
 
 ---
 
-## 🧩 后端扩展开发
+## ⌨️ 快捷键一览
 
-QuickStart 前端内置完整的本地预览、PDF 渲染、离线 OCR 与 IndexedDB 持久化，同时也通过 [`src/api/client.ts`](src/api/client.ts) 预留了标准 HTTP 接口。如需在 `server/` 扩展 Office/EPUB 深度解析、高精度离线 OCR（PaddleOCR / RapidOCR）或 `CTranslate2` 毫秒级离线翻译后端，请查阅 [`docs/CODEX_HANDOFF.md`](docs/CODEX_HANDOFF.md)。
+| 快捷键 / 操作 | 功能 |
+| :--- | :--- |
+| `Alt + N` | 任意页面快速呼出 / 收起「随手记」笔记与画笔浮窗 |
+| `Esc` | 关闭翻译 / 注释浮窗，或退出当前工具模式回到浏览 |
+| `鼠标中键点击标签页` | 一键关闭对应的已打开文档标签页 |
+| `拖放本地文件到窗口` | 直接导入到当前课程的当前子目录 |
+
+---
+
+<details>
+<summary><b>📄 支持的文档格式与技术栈</b></summary>
+<br />
+
+- **支持格式**：`PDF` · `PNG / JPG / WEBP / BMP` · `Markdown / TXT / HTML / JSON / TeX` · `Word (.docx)` · `PowerPoint (.pptx)` · `Excel / CSV` · `EPUB`
+- **技术栈**：React 19 · TypeScript · Vite 8 · Tailwind CSS v4 · Electron · PDF.js · Tesseract.js · KaTeX
+- **开放扩展**：采用模块化工具架构，方便开发者按需接入自定义解析器、OCR 或本地翻译引擎。
+
+</details>
 
 ---
 
 <div align="center">
-  <sub>Built with focus for local-first reading, annotating, and studying.</sub>
+  <p><b>如果 QuickStart 让你的阅读和复习更顺手，欢迎点个 ⭐ Star 支持一下！</b></p>
 </div>

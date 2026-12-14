@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 190" width="1200" height="190" role="img" aria-label="QuickStart 3-Step Study Workflow">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#11141c" />
+      <stop offset="100%" stop-color="#0d1017" />
+    </linearGradient>
+  </defs>
+
+  <!-- Step 1 -->
+  <g transform="translate(8, 12)">
+    <rect x="0" y="0" width="360" height="166" rx="16" fill="url(#cardBg)" stroke="#252a38" stroke-width="1.2" />
+    <rect x="22" y="22" width="34" height="24" rx="7" fill="#172554" />
+    <text x="39" y="38" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="700" fill="#60a5fa">01</text>
+    <text x="68" y="39" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#f4f4f5">整门课拖进来</text>
+    <text x="22" y="74" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" fill="#a1a1aa">选中本地课程文件夹，自动识别目录名</text>
+    <text x="22" y="96" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" fill="#a1a1aa">完整保留原有子文件夹层级，告别杂乱</text>
+    <rect x="22" y="118" width="316" height="28" rx="8" fill="#090b10" stroke="#1f2430" />
+    <text x="34" y="136" font-family="JetBrains Mono, Consolas, monospace" font-size="11" fill="#7dd3fc">MTH107 / Lectures / Week1 / slides.pdf</text>
+  </g>
+
+  <!-- Arrow 1 -->
+  <path d="M 382 95 L 408 95 M 401 88 L 408 95 L 401 102" fill="none" stroke="#52525b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Step 2 -->
+  <g transform="translate(420, 12)">
+    <rect x="0" y="0" width="360" height="166" rx="16" fill="url(#cardBg)" stroke="#252a38" stroke-width="1.2" />
+    <rect x="22" y="22" width="34" height="24" rx="7" fill="#422006" />
+    <text x="39" y="38" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="700" fill="#facc15">02</text>
+    <text x="68" y="39" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#f4f4f5">边读边译 · 原位标重点</text>
+    <text x="22" y="74" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" fill="#a1a1aa">光标选哪句就译哪句，译文框随手拖走</text>
+    <text x="22" y="96" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" fill="#a1a1aa">5 色半透明原位高亮批注，随时改色编辑</text>
+    <g transform="translate(22, 122)">
+      <circle cx="8" cy="10" r="6" fill="#facc15" />
+      <circle cx="28" cy="10" r="6" fill="#38bdf8" />
+      <circle cx="48" cy="10" r="6" fill="#34d399" />
+      <circle cx="68" cy="10" r="6" fill="#fb7185" />
+      <circle cx="88" cy="10" r="6" fill="#a78bfa" />
+      <text x="110" y="14" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#d4d4d8">点开多份资料，标签页秒切</text>
+    </g>
+  </g>
+
+  <!-- Arrow 2 -->
+  <path d="M 794 95 L 820 95 M 813 88 L 820 95 L 813 102" fill="none" stroke="#52525b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Step 3 -->
+  <g transform="translate(832, 12)">
+    <rect x="0" y="0" width="360" height="166" rx="16" fill="url(#cardBg)" stroke="#252a38" stroke-width="1.2" />
+    <rect x="22" y="22" width="34" height="24" rx="7" fill="#064e3b" />
+    <text x="39" y="38" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="12" font-weight="700" fill="#34d399">03</text>
+    <text x="68" y="39" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="700" fill="#f4f4f5">随手记草稿 · 一键汇总</text>
+    <text x="22" y="74" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" fill="#a1a1aa">Alt+N 呼出透明浮窗，打字或画笔推公式</text>
+    <text x="22" y="96" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="13" fill="#a1a1aa">一键把整门课的批注汇总进笔记导出 .md</text>
+    <rect x="22" y="118" width="316" height="28" rx="8" fill="#090b10" stroke="#1f2430" />
+    <text x="34" y="136" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#6ee7b7">Alt + N 随手记   ·   点阵画板   ·   直存指定目录</text>
+  </g>
+</svg>
