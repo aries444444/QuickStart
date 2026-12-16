@@ -12,10 +12,12 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Platform-Windows_.exe_%7C_Web-18181b?style=flat-square&logoColor=white" alt="Platform" />
+  <a href="https://github.com/aries444444/QuickStart/releases/latest">
+    <img src="https://img.shields.io/github/v/release/aries444444/QuickStart?style=flat-square&color=2563eb&label=Release" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows_%7C_macOS_%7C_Web-18181b?style=flat-square&logoColor=white" alt="Platform" />
   <img src="https://img.shields.io/badge/Format-PDF_%7C_Office_%7C_MD_%7C_IMG-18181b?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Style-Minimalist_UI-18181b?style=flat-square" alt="Minimalist UI" />
-  <img src="https://img.shields.io/badge/React_19_%2B_Electron-TypeScript-18181b?style=flat-square&logo=react&logoColor=38bdf8" alt="Tech Stack" />
 </p>
 
 <p>
@@ -91,7 +93,16 @@
 
 ## 🚀 30 秒跑起来
 
-### 方式一：本地开发 / 浏览器体验
+### 方式一：直接下载桌面安装包（推荐）
+
+前往 [**GitHub Releases 页面**](https://github.com/aries444444/QuickStart/releases/latest) 下载对应系统的预编译安装包：
+
+- **Windows**：下载 `QuickStart-*-win-x64-setup.exe`（安装版）或 `QuickStart-*-win-x64.zip`（免安装解压即用）
+- **macOS**：M 系列芯片下载 `QuickStart-*-mac-arm64.dmg`，Intel 芯片下载 `QuickStart-*-mac-x64.dmg`
+
+> 版本更新记录详见 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### 方式二：本地开发 / 浏览器体验
 
 ```bash
 git clone https://github.com/aries444444/QuickStart.git
@@ -102,13 +113,15 @@ npm run dev
 
 打开浏览器访问 `http://localhost:5173` 即可开始使用。
 
-### 方式二：打包成 Windows 独立桌面软件（`.exe`）
+### 方式三：自行构建桌面安装包
 
 ```bash
-npm run desktop:build
-```
+# Windows（生成 .exe 安装包与 .zip）
+npm run desktop:release:win
 
-构建完成后，直接运行生成的 `release/win-unpacked/QuickStart.exe` 即可独立窗口启动，无需再开浏览器。
+# macOS（需在 macOS 下运行，生成 arm64 / x64 .dmg 与 .zip）
+npm run desktop:release:mac
+```
 
 ---
 

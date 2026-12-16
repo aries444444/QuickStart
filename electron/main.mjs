@@ -147,12 +147,54 @@ function startStaticServer() {
   })
 }
 
+function configureAppMenu() {
+  if (process.platform === 'darwin') {
+    const template = [
+      {
+        label: app.name,
+        submenu: [
+          { role: 'about', label: '关于 QuickStart' },
+          { type: 'separator' },
+          { role: 'hide', label: '隐藏 QuickStart' },
+          { role: 'hideOthers', label: '隐藏其他' },
+          { role: 'unhide', label: '全部显示' },
+          { type: 'separator' },
+          { role: 'quit', label: '退出 QuickStart' },
+        ],
+      },
+      {
+        label: '编辑',
+        submenu: [
+          { role: 'undo', label: '撤销' },
+          { role: 'redo', label: '重做' },
+          { type: 'separator' },
+          { role: 'cut', label: '剪切' },
+          { role: 'copy', label: '复制' },
+          { role: 'paste', label: '粘贴' },
+          { role: 'selectAll', label: '全选' },
+        ],
+      },
+      {
+        label: '窗口',
+        submenu: [
+          { role: 'minimize', label: '最小化' },
+          { role: 'zoom', label: '缩放' },
+          { role: 'close', label: '关闭窗口' },
+        ],
+      },
+    ]
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  } else {
+    Menu.setApplicationMenu(null)
+  }
+}
+
 async function createWindow() {
   try {
     const devUrl = process.env.QUICKSTART_DEV_URL
     const startUrl = devUrl || (await startStaticServer())
 
-    Menu.setApplicationMenu(null)
+    configureAppMenu()
 
     session.defaultSession.on('will-download', (_, item) => {
       if (configuredDownloadDir) {

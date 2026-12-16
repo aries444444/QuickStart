@@ -1,0 +1,132 @@
+name: Release Desktop App
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows installer and portable archive
+        run: npm run desktop:release:win
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release/*.exe
+            release/*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (arm64 & x64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build macOS DMG and ZIP (Apple Silicon + Intel)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run desktop:release:mac
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ inputs.tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: QuickStart ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          make_latest: true
+          body: |
+            ## 📦 安装包下载指南
+
+            | 平台 | 推荐文件 | 说明 |
+            | :--- | :--- | :--- |
+            | **Windows (64位安装版)** | `QuickStart-*-win-x64-setup.exe` | 标准安装向导，自动创建桌面快捷方式 |
+            | **Windows (免安装绿色版)** | `QuickStart-*-win-x64.zip` | 解压后直接运行 `QuickStart.exe` |
+            | **macOS (Apple Silicon M1–M4)** | `QuickStart-*-mac-arm64.dmg` | 适用于所有 M 系列芯片 Mac |
+            | **macOS (Intel)** | `QuickStart-*-mac-x64.dmg` | 适用于 Intel 芯片 Mac |
+
+            > **macOS 首次打开提示说明**：本安装包暂未配置 Apple 付费开发者公证证书。如首次打开提示“无法验证开发者”或“已损坏”，将其拖入「应用程序」后在终端运行一次以下命令即可正常使用：
+            > ```bash
+            > xattr -cr /Applications/QuickStart.app
+            > ```
+
+            完整更新日志请查看 [`CHANGELOG.md`](https://github.com/aries444444/QuickStart/blob/main/CHANGELOG.md)。
+          files: |
+            release-assets/*
