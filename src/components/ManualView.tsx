@@ -199,8 +199,8 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
                   或点击顶栏「随手记」打开浮窗时，可直接新建或选择已有课程笔记继续写和画，内容自动同步。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">公式输入与实时预览：</strong>
-                  在课程笔记、随手记与原位注释中均支持三种输入方式：按 <code>Ctrl + M</code>（或点「公式盒」）可视化编辑公式；敲 <code>/</code> 按中文或英文搜符号（如 <code>/积分</code>、<code>/极限</code>、<code>/属于</code>）；或输入短码加空格直接替换（如 <code>;a</code>→α、<code>;all</code>→∀、<code>;inf</code>→∞、<code>;-&gt;</code>→→）。公式由 KaTeX 实时渲染，无需编译。
+                  <strong className="text-zinc-100">公式输入与可选图像可视化：</strong>
+                  在课程笔记、随手记与原位注释中均支持三种输入方式：按 <code>Ctrl + M</code>（或点「公式盒」）可视化编辑公式；敲 <code>/</code> 按中文或英文搜符号（如 <code>/积分</code>、<code>/极限</code>、<code>/属于</code>）；或输入短码加空格直接替换（如 <code>;a</code>→α、<code>;all</code>→∀、<code>;inf</code>→∞、<code>;-&gt;</code>→→）。公式由 KaTeX 实时渲染，无需编译。在公式盒内可切换「图像预览」或选择「插入公式 + 图像」（也支持 <code>```plot</code> 代码块），笔记与注释预览区对可绘图公式（直角坐标 <code>y = f(x)</code>、极坐标 <code>r = f(\theta)</code> 及定积分面积）提供可选点击展开的交互式图像（支持滚轮缩放、拖拽平移与悬停坐标追踪）。
                 </li>
               </ul>
             </div>

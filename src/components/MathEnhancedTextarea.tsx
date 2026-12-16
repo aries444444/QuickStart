@@ -193,13 +193,14 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
       }, 0)
     }
 
-    const handleFormulaConfirm = (latex: string, display: boolean) => {
+    const handleFormulaConfirm = (latex: string, display: boolean, withPlot = false) => {
       const el = textareaRef.current
       const range = formulaModal.replaceRange ?? {
         start: el?.selectionStart ?? value.length,
         end: el?.selectionEnd ?? value.length,
       }
-      const wrapped = display ? `\n$$\n${latex}\n$$\n` : `$${latex}$`
+      const formulaBlock = display ? `\n$$\n${latex}\n$$\n` : `$${latex}$`
+      const wrapped = withPlot ? `${formulaBlock}\n\`\`\`plot\n${latex}\n\`\`\`\n` : formulaBlock
       const next = value.slice(0, range.start) + wrapped + value.slice(range.end)
       onChange(next)
       setFormulaModal((prev) => ({ ...prev, open: false }))

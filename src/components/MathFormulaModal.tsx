@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MathfieldElement } from 'mathlive'
-import { Check, CornerDownLeft, Sigma, X } from 'lucide-react'
+import { Check, CornerDownLeft, LineChart, Sigma, X } from 'lucide-react'
 import { renderKatexString } from '../lib/markdownMath'
+import { canPlotLatex } from '../lib/mathPlot'
 import {
   MATH_SYMBOL_CATEGORIES,
   MATH_SYMBOLS,
   type MathSymbolCategory,
 } from '../lib/mathSymbols'
+import { FormulaPlotCard } from './FormulaPlotCard'
 
 // Use Vite-bundled fonts from mathlive/fonts.css and disable audio beeps
 MathfieldElement.fontsDirectory = null
@@ -16,7 +18,7 @@ export interface MathFormulaModalProps {
   open: boolean
   initialLatex?: string
   initialDisplay?: boolean
-  onConfirm: (latex: string, display: boolean) => void
+  onConfirm: (latex: string, display: boolean, withPlot?: boolean) => void
   onClose: () => void
 }
 
@@ -31,6 +33,9 @@ export function MathFormulaModal({
   const [displayMode, setDisplayMode] = useState(initialDisplay)
   const [activeCategory, setActiveCategory] = useState<MathSymbolCategory>('常用结构')
   const [showRawLatex, setShowRawLatex] = useState(false)
+  const [showPlot, setShowPlot] = useState(false)
+
+  const plottable = useMemo(() => canPlotLatex(latex), [latex])
 
   const mountRef = useRef<HTMLDivElement>(null)
   const mfRef = useRef<MathfieldElement | null>(null)
@@ -140,6 +145,20 @@ export function MathFormulaModal({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPlot((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                showPlot
+                  ? 'border-sky-500/45 bg-sky-500/15 text-sky-300'
+                  : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+              }`}
+              title="可选开启函数 / 极坐标 / 定积分图像预览"
+            >
+              <LineChart className="h-3.5 w-3.5" />
+              图像预览
+            </button>
+
             <div className="flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
               <button
                 type="button"
@@ -219,6 +238,14 @@ export function MathFormulaModal({
               className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-sky-200 placeholder-zinc-600 outline-none focus:border-zinc-600"
             />
           )}
+
+          {showPlot && (
+            <FormulaPlotCard
+              expression={latex}
+              compact
+              onHide={() => setShowPlot(false)}
+            />
+          )}
         </div>
 
         {/* Categorized Quick-Insert Symbol Strip (rendered with KaTeX!) */}
@@ -274,10 +301,22 @@ export function MathFormulaModal({
             >
               取消
             </button>
+            {plottable && (
+              <button
+                type="button"
+                disabled={!latex.trim()}
+                onClick={() => onConfirm(latex.trim(), true, true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-35"
+                title="同时插入标准 LaTeX 公式和交互式函数图像"
+              >
+                <LineChart className="h-3.5 w-3.5" />
+                插入公式 + 图像
+              </button>
+            )}
             <button
               type="button"
               disabled={!latex.trim()}
-              onClick={() => onConfirm(latex.trim(), displayMode)}
+              onClick={() => onConfirm(latex.trim(), displayMode, false)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-white disabled:opacity-35"
             >
               <Check className="h-3.5 w-3.5" />
