@@ -215,7 +215,7 @@ export function MathFormulaModal({
             <input
               value={latex}
               onChange={(e) => handleRawLatexChange(e.target.value)}
-              placeholder="LaTeX 代码（与上方可视化框实时双向同步）"
+              placeholder="LaTeX 源码"
               className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-sky-200 placeholder-zinc-600 outline-none focus:border-zinc-600"
             />
           )}

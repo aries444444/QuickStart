@@ -981,7 +981,7 @@ export function FloatingNotePad({
                   onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
                   pickerPlacement="inset-top"
                   showInlineMathPreview
-                  placeholder="随手记录笔记、公式或待办（输入 / 搜符号，;a 空格出 α，Ctrl+M 打开公式盒）..."
+                  placeholder="随手记点什么（输 / 搜符号，Ctrl+M 插公式）"
                   containerClassName="min-h-0 flex-1 overflow-hidden p-2.5"
                   className="min-h-0 flex-1 resize-none bg-transparent p-1 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
                 />

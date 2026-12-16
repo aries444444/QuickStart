@@ -41,7 +41,7 @@ export const BUILTIN_TOOLS: RegisteredTool[] = [
     name: '本地高速翻译引擎',
     category: 'translation',
     mode: 'backend-api',
-    description: '毫秒级本地离线翻译与学术术语翻译服务',
+    description: '本地离线翻译与术语翻译服务',
     endpoint: 'POST /api/translate',
   },
   {

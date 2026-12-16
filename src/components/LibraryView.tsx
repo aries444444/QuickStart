@@ -35,7 +35,6 @@ import {
   Quote,
   Search,
   Sigma,
-  Sparkles,
   StickyNote,
   Trash2,
   X,
@@ -1375,7 +1374,7 @@ export function LibraryView({
                       onClick={appendAnnotationsToActiveNote}
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                      <Highlighter className="h-3.5 w-3.5 text-zinc-400" />
                       追加本课注释 ({courseTotalAnnotations})
                     </button>
                     <button
@@ -1551,7 +1550,7 @@ export function LibraryView({
                       value={activeNote.content}
                       onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
                       pickerPlacement="inset-top"
-                      placeholder="开始记录课程笔记... 输入 / 中文搜符号，;a 空格出 α，Ctrl+M 打开可视化公式盒"
+                      placeholder="开始写笔记（输 / 搜符号，Ctrl+M 插公式）"
                       containerClassName={`min-h-0 flex-1 ${
                         noteViewMode === 'split' ? 'border-r border-zinc-800/80' : ''
                       }`}
@@ -1562,7 +1561,7 @@ export function LibraryView({
                     <div className="min-h-0 flex-1 overflow-y-auto bg-[#0b0d12] px-8 py-6">
                       <MarkdownMathView
                         content={activeNote.content}
-                        emptyText="实时 LaTeX 排版预览区：在左侧输入文字、/ 符号或按 Ctrl+M 插入可视化公式"
+                        emptyText="预览区"
                       />
                     </div>
                   )}
@@ -1675,7 +1674,7 @@ export function LibraryView({
                           onClick={compileAnnotationsAsNewNote}
                           className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
                         >
-                          <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                          <Highlighter className="h-3.5 w-3.5 text-zinc-400" />
                           汇总注释 ({courseTotalAnnotations})
                         </button>
 

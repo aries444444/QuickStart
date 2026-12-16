@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Search, Sigma, Sparkles, X } from 'lucide-react'
+import { Search, Sigma, X } from 'lucide-react'
 import { hasMathExpression, renderKatexString } from '../lib/markdownMath'
 import {
   findEnclosingMathSpan,
@@ -366,9 +366,9 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                  <Sparkles className="h-3 w-3 text-sky-400" />
+                  <Sigma className="h-3 w-3 text-zinc-400" />
                   <span>
-                    LaTeX 符号快搜
+                    符号搜索
                     {slash.query ? (
                       <strong className="ml-1 text-zinc-100">/{slash.query}</strong>
                     ) : (

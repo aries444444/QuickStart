@@ -7,7 +7,6 @@ import {
   Keyboard,
   Languages,
   Plug,
-  Sparkles,
 } from 'lucide-react'
 
 const SECTIONS = [
@@ -39,8 +38,7 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
             onClick={onReopenOnboarding}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-            重新查看新手引导
+            查看首次使用说明
           </button>
         )}
       </div>
@@ -88,9 +86,8 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
                 </li>
               </ol>
               <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3.5 text-zinc-400">
-                <strong className="text-zinc-200">只读安全保障：</strong>
-                QuickStart 中的所有重命名、移动课程、删除记录、彩色高亮与注释都独立保存在页面本地存储（或本地后端数据库）中，
-                <strong className="text-zinc-200">绝不会修改或删除你硬盘上的任何源文件</strong>。
+                <strong className="text-zinc-200">关于原文件：</strong>
+                QuickStart 中的重命名、移动、删除记录、高亮与批注都保存在本地存储中，不会修改或删除硬盘上的源文件。
               </div>
             </div>
           )}
@@ -124,28 +121,28 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
 
           {active === 'convert' && (
             <div className="space-y-4">
-              <h2 className="text-base font-semibold text-zinc-100">内置格式转 PDF（兼容 PPT / Word / 图片 / 笔记）</h2>
+              <h2 className="text-base font-semibold text-zinc-100">内置格式转 PDF</h2>
               <p>
-                为了让 PPT、Word、Excel、图片和课程笔记都能无缝使用完整的 PDF 阅读体验（光标划词翻译、5 色原位高亮批注、翻页记忆等），QuickStart 内置了本地格式转 PDF 能力：
+                PPT、Word、Excel、图片和课程笔记均可转为 PDF 副本，直接支持划词翻译、5 色批注与翻页记忆：
               </p>
               <ul className="list-disc space-y-2.5 pl-4">
                 <li>
                   <strong className="text-zinc-100">PPT / Word / Excel 导入自动转换：</strong>
-                  向课程文件夹导入 <code>.ppt / .pptx / .doc / .docx / .xls / .xlsx</code> 时，桌面端会在后台静默检测并优先调用本机已安装的{' '}
+                  导入 <code>.ppt / .pptx / .doc / .docx / .xls / .xlsx</code> 时，桌面端会优先调用本机已安装的{' '}
                   <strong className="text-zinc-100">Microsoft Office</strong>（Windows）或{' '}
-                  <strong className="text-zinc-100">LibreOffice</strong>（Windows / macOS）将其无损转为原版排版 PDF 副本；若电脑未安装 Office/LibreOffice，则自动降级为内置轻量解析引擎提取文字与页面，不会报错卡住。
+                  <strong className="text-zinc-100">LibreOffice</strong>（Windows / macOS）转为原排版 PDF 副本；若未安装，则降级为内置文本提取，只保留文字内容。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">图片一键转 PDF：</strong>
-                  在文件列表点击图片右侧的「转 PDF」按钮，可直接由纯前端内置引擎封为 PDF 副本，支持 PDF 缩放、框选 OCR 翻译与 5 色原位批注。
+                  <strong className="text-zinc-100">图片转 PDF：</strong>
+                  点击文件列表图片右侧的「转 PDF」按钮即可生成 PDF 副本，支持框选 OCR 翻译与批注。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">课程笔记（含 LaTeX 公式）导出 PDF：</strong>
-                  在课程笔记编辑页右上角点击「导出 PDF」，可直接把 Markdown 与规整的 KaTeX 数学公式渲染并保存为印刷级 PDF。
+                  <strong className="text-zinc-100">课程笔记导出 PDF：</strong>
+                  在课程笔记编辑页右上角点击「导出 PDF」，可直接把 Markdown 和数学公式渲染保存为 PDF。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">源文件绝对安全：</strong>
-                  所有格式转换均在软件内部生成独立副本，绝不会修改或覆盖你硬盘上的原始 PPT / Word / 图片文件。
+                  <strong className="text-zinc-100">原文件不受影响：</strong>
+                  所有转换均在软件内生成副本，不会改动硬盘上的原始文件。
                 </li>
               </ul>
             </div>
@@ -153,27 +150,27 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
 
           {active === 'translate' && (
             <div className="space-y-4">
-              <h2 className="text-base font-semibold text-zinc-100">划词翻译、学科隔离与术语表</h2>
+              <h2 className="text-base font-semibold text-zinc-100">划词翻译与术语表</h2>
               <ul className="list-disc space-y-2.5 pl-4">
                 <li>
-                  <strong className="text-zinc-100">划词即译与断行清洗：</strong>
-                  在阅读标签页点击顶部「翻译」进入翻译模式，用光标选取任意文字即弹出可拖动译文浮窗；系统会自动修复 PDF 断行与连字符并保护内联数学公式。
+                  <strong className="text-zinc-100">划词即译：</strong>
+                  在阅读页点顶部「翻译」进入翻译模式，拖选文字即弹出可拖动译文框；会自动处理 PDF 断行连字符并保留行内公式。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">课程级学科模式（互不干扰）：</strong>
-                  在每个课程顶部可独立选择学科（默认「通用学术」，可选数学 / 物理 / 计算机 / 经济金融 / 生物医学 / 人文社科）。设定为「数学」仅增强该课程的数理术语准确率，不会影响其他学科课程。
+                  <strong className="text-zinc-100">分课程学科设置：</strong>
+                  每个课程顶部可单独选择学科（默认「通用学术」，可选数学 / 物理 / 计算机 / 经济金融 / 生物医学 / 人文社科），仅对当前课程生效，不影响其他课程。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">本课专属术语表（Glossary）：</strong>
-                  点击课程顶部的「术语表」按钮，或在划词译文浮窗中点「+ 记术语」，即可随时维护本课程专属专业词对照；走免费通道时译文下方会高亮展示本句命中的专业术语，走 AI / API 通道时会自动注入提示词精准翻译。
+                  <strong className="text-zinc-100">课程术语表：</strong>
+                  点课程顶部的「术语表」，或在译文浮窗里点「+ 记术语」即可添加本课常用译法。免费通道会在译文下方列出命中的专业词对照，AI / API 通道会将其带入翻译语境。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">扫描件 / 图片自动 OCR 与区域翻译：</strong>
-                  导入图片或翻到扫描版 PDF 时于后台静默完成 OCR；翻译模式下可直接框选区域识别并翻译。
+                  <strong className="text-zinc-100">扫描件与图片 OCR：</strong>
+                  导入图片或翻到扫描版 PDF 时后台自动识别文字；翻译模式下可直接框选区域翻译。
                 </li>
                 <li>
                   <strong className="text-zinc-100">译文转注释：</strong>
-                  悬浮译文卡片支持一键「复制」或「存为原位注释」。
+                  译文框支持一键「复制」或「存为原位注释」。
                 </li>
               </ul>
             </div>
@@ -196,14 +193,14 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
                   在右侧注释栏点击「+ 记一笔」，无需先划词即可为当前页添加独立笔记。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">多篇课程笔记与随手记一体化管理：</strong>
-                  每门课程支持创建和管理多篇独立笔记（搜索、排序、重命名、跨课程移动、批量删除、导出{' '}
-                  <code>.md</code>，以及一键汇总本课原位注释为新笔记）。按 <code>Alt + N</code>{' '}
-                  或点击顶栏「随手记」打开浮窗时，可直接选择新建一篇课程笔记或点选已有课程笔记继续编写与手绘，文字与画板实时双向同步。
+                  <strong className="text-zinc-100">多篇课程笔记与随手记：</strong>
+                  每门课程支持创建和管理多篇笔记（搜索、排序、重命名、跨课程移动、批量删除、导出{' '}
+                  <code>.md</code> / <code>.pdf</code>，以及汇总本课注释为新笔记）。按 <code>Alt + N</code>{' '}
+                  或点击顶栏「随手记」打开浮窗时，可直接新建或选择已有课程笔记继续写和画，内容自动同步。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">可视化 LaTeX 公式与免背符号输入：</strong>
-                  在课程笔记、随手记与原位注释中均支持三种零负担公式输入：按 <code>Ctrl + M</code>（或点工具栏「公式盒」）打开所见即所得可视化公式框；输入 <code>/</code> 后用中文或英文快搜符号（如 <code>/积分</code>、<code>/极限</code>、<code>/属于</code>）；或敲短码加空格自动转为标准 LaTeX（如 <code>;a</code>→α、<code>;all</code>→∀、<code>;inf</code>→∞、<code>;-&gt;</code>→→）。所有公式均通过 KaTeX 毫秒级实时渲染，无需编译。
+                  <strong className="text-zinc-100">公式输入与实时预览：</strong>
+                  在课程笔记、随手记与原位注释中均支持三种输入方式：按 <code>Ctrl + M</code>（或点「公式盒」）可视化编辑公式；敲 <code>/</code> 按中文或英文搜符号（如 <code>/积分</code>、<code>/极限</code>、<code>/属于</code>）；或输入短码加空格直接替换（如 <code>;a</code>→α、<code>;all</code>→∀、<code>;inf</code>→∞、<code>;-&gt;</code>→→）。公式由 KaTeX 实时渲染，无需编译。
                 </li>
               </ul>
             </div>
@@ -241,7 +238,7 @@ export function ManualView({ onReopenOnboarding }: ManualViewProps) {
               <ul className="list-disc space-y-2 pl-4">
                 <li>
                   <strong className="text-zinc-100">本地解析与离线翻译服务：</strong>
-                  在「系统设置 → 本地服务连接」配置服务地址（默认 <code>http://localhost:8000</code>）并检测连通后，即可自动启用 Office/EPUB 全格式解析、高精度离线 OCR 与毫秒级本地翻译。
+                  在「系统设置 → 本地服务连接」配置服务地址（默认 <code>http://localhost:8000</code>）并检测连通后，可接入本地解析、离线 OCR 与本地翻译服务。
                 </li>
                 <li>
                   <strong className="text-zinc-100">自定义下载与导出目录：</strong>
