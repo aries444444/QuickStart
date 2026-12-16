@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Download,
   Eraser,
+  Eye,
   FolderOpen,
   Grid,
   Heading2,
@@ -31,6 +32,8 @@ import {
 } from 'lucide-react'
 import { saveExportFile } from '../lib/export'
 import type { AppSettings, CourseFolder, CourseNote } from '../types'
+import { MarkdownMathView } from './MarkdownMathView'
+import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 
 type PadTab = 'text' | 'draw'
 type DrawTool = 'pen' | 'highlighter' | 'line' | 'arrow' | 'rect' | 'eraser'
@@ -119,7 +122,8 @@ export function FloatingNotePad({
     origH: number
   } | null>(null)
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const textEditorRef = useRef<MathTextareaHandle>(null)
+  const [textPreview, setTextPreview] = useState(false)
 
   // Drawing canvas state
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -321,25 +325,8 @@ export function FloatingNotePad({
 
   // Rich text markdown insertion helper
   const insertFormat = (prefix: string, suffix = '', placeholder = '') => {
-    if (!activeNote) return
-    const el = textareaRef.current
-    if (!el) {
-      onUpdateNote(activeNote.id, {
-        content: `${activeNote.content}${prefix}${placeholder}${suffix}`,
-      })
-      return
-    }
-    const start = el.selectionStart
-    const end = el.selectionEnd
-    const selected = activeNote.content.slice(start, end) || placeholder
-    const next =
-      activeNote.content.slice(0, start) + prefix + selected + suffix + activeNote.content.slice(end)
-    onUpdateNote(activeNote.id, { content: next })
-    setTimeout(() => {
-      el.focus()
-      const cursorStart = start + prefix.length
-      el.setSelectionRange(cursorStart, cursorStart + selected.length)
-    }, 0)
+    if (textPreview) setTextPreview(false)
+    setTimeout(() => textEditorRef.current?.insertFormat(prefix, suffix, placeholder), 0)
   }
 
   // Pointer coordinates normalized to internal canvas resolution
@@ -919,15 +906,43 @@ export function FloatingNotePad({
                   </button>
                   <button
                     type="button"
-                    onClick={() => insertFormat('$', '$', 'x')}
-                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                    title="行内数学公式"
+                    onClick={() => {
+                      if (textPreview) setTextPreview(false)
+                      setTimeout(() => textEditorRef.current?.openFormulaModal(), 0)
+                    }}
+                    className="inline-flex items-center gap-0.5 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-1 text-[10px] font-medium text-sky-300 hover:bg-sky-500/20"
+                    title="可视化 LaTeX 公式盒 (Ctrl+M)"
                   >
-                    <Sigma className="h-3.5 w-3.5" />
+                    <Sigma className="h-3 w-3" />
+                    公式
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (textPreview) setTextPreview(false)
+                      setTimeout(() => textEditorRef.current?.openSymbolPicker(), 0)
+                    }}
+                    className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    title="中文/英文搜索符号（也可直接敲 /）"
+                  >
+                    / 符号
                   </button>
                 </div>
 
                 <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setTextPreview((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-medium transition ${
+                      textPreview
+                        ? 'bg-zinc-700 text-white'
+                        : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                    }`}
+                    title="切换 LaTeX 实时排版预览"
+                  >
+                    <Eye className="h-3 w-3" />
+                    {textPreview ? '编辑' : '预览'}
+                  </button>
                   <button
                     type="button"
                     onClick={handleExportTextMd}
@@ -951,13 +966,26 @@ export function FloatingNotePad({
                 </div>
               </div>
 
-              <textarea
-                ref={textareaRef}
-                value={activeNote.content}
-                onChange={(e) => onUpdateNote(activeNote.id, { content: e.target.value })}
-                placeholder="开始记录笔记、公式或待办（自动实时同步至课程笔记）..."
-                className="flex-1 resize-none bg-transparent p-3.5 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
-              />
+              {textPreview ? (
+                <div className="flex-1 overflow-y-auto p-4">
+                  <MarkdownMathView
+                    content={activeNote.content}
+                    compact
+                    emptyText="暂无内容，点右上角「编辑」继续记录"
+                  />
+                </div>
+              ) : (
+                <MathEnhancedTextarea
+                  ref={textEditorRef}
+                  value={activeNote.content}
+                  onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
+                  pickerPlacement="inset-top"
+                  showInlineMathPreview
+                  placeholder="随手记录笔记、公式或待办（输入 / 搜符号，;a 空格出 α，Ctrl+M 打开公式盒）..."
+                  containerClassName="min-h-0 flex-1 overflow-hidden p-2.5"
+                  className="min-h-0 flex-1 resize-none bg-transparent p-1 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
+                />
+              )}
             </div>
           ) : (
             /* Mode 2: Freehand Pen & Drawing Pad bound to this note */

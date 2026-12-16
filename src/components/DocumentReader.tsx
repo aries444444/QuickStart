@@ -21,6 +21,7 @@ import {
   Plus,
   Presentation,
   Server,
+  Sigma,
   Trash2,
   X,
   ZoomIn,
@@ -43,6 +44,8 @@ import {
   HIGHLIGHT_COLORS,
 } from '../lib/storage'
 import { translateText } from '../lib/translate'
+import { MarkdownMathView } from './MarkdownMathView'
+import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 import type {
   AppSettings,
   BackendHealth,
@@ -272,6 +275,7 @@ export function DocumentReader({
   // Popovers & region drag box (for images / scanned pages)
   const [translatePopover, setTranslatePopover] = useState<TranslatePopoverState | null>(null)
   const [annotationPopover, setAnnotationPopover] = useState<DraftAnnotationPopover | null>(null)
+  const annEditorRef = useRef<MathTextareaHandle>(null)
   const [copiedTranslate, setCopiedTranslate] = useState(false)
   const [dragBox, setDragBox] = useState<DragBox | null>(null)
 
@@ -1402,9 +1406,11 @@ export function DocumentReader({
                       </p>
 
                       {ann.comment && (
-                        <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-100">
-                          {ann.comment}
-                        </p>
+                        <MarkdownMathView
+                          content={ann.comment}
+                          compact
+                          className="mt-2 text-slate-100"
+                        />
                       )}
                     </div>
                   )
@@ -1583,15 +1589,42 @@ export function DocumentReader({
             </div>
           </div>
 
-          <textarea
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => annEditorRef.current?.openFormulaModal()}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20"
+                title="打开可视化 LaTeX 公式盒 (Ctrl+M)"
+              >
+                <Sigma className="h-3 w-3" />
+                公式盒
+              </button>
+              <button
+                type="button"
+                onClick={() => annEditorRef.current?.openSymbolPicker()}
+                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
+                title="中文/英文搜索 LaTeX 符号（也可直接敲 /）"
+              >
+                / 符号
+              </button>
+            </div>
+            <span className="text-[10px] text-slate-500">支持 / 搜符号 · ;a 空格</span>
+          </div>
+
+          <MathEnhancedTextarea
+            ref={annEditorRef}
             autoFocus
             rows={3}
             value={annotationPopover.comment}
-            onChange={(e) =>
-              setAnnotationPopover((prev) => (prev ? { ...prev, comment: e.target.value } : null))
+            onChange={(next) =>
+              setAnnotationPopover((prev) => (prev ? { ...prev, comment: next } : null))
             }
-            placeholder="输入注释内容（留空则仅保留原位彩色高亮）..."
-            className="mt-3 w-full resize-none rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-xs leading-relaxed text-white placeholder-slate-500 outline-none focus:border-indigo-500"
+            showInlineMathPreview
+            pickerPlacement="top"
+            placeholder="输入注释内容（支持 / 搜符号、;a 空格、Ctrl+M 公式盒，留空仅保留高亮）..."
+            containerClassName="mt-2"
+            className="w-full resize-none rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-xs leading-relaxed text-white placeholder-slate-500 outline-none focus:border-indigo-500"
           />
 
           <div className="mt-3 flex items-center justify-between gap-2">

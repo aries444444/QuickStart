@@ -6,8 +6,10 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
+  Columns2,
   Download,
   Edit2,
+  Eye,
   FileCode2,
   FilePlus2,
   FileSpreadsheet,
@@ -43,6 +45,8 @@ import {
 } from '../lib/documents'
 import { saveExportFile } from '../lib/export'
 import { HIGHLIGHT_COLORS } from '../lib/storage'
+import { MarkdownMathView } from './MarkdownMathView'
+import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 import type {
   AppSettings,
   CourseFolder,
@@ -170,7 +174,8 @@ export function LibraryView({
   const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null)
   const [renamingNoteTitle, setRenamingNoteTitle] = useState('')
   const [movingNoteId, setMovingNoteId] = useState<string | null>(null)
-  const noteTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const [noteViewMode, setNoteViewMode] = useState<'edit' | 'split' | 'preview'>('split')
+  const noteEditorRef = useRef<MathTextareaHandle>(null)
 
   // Subfolder inline creation / rename
   const [creatingSubfolder, setCreatingSubfolder] = useState(false)
@@ -245,25 +250,7 @@ export function LibraryView({
   }
 
   const insertNoteFormat = (prefix: string, suffix = '', placeholder = '') => {
-    if (!activeNote) return
-    const el = noteTextareaRef.current
-    if (!el) {
-      onUpdateNote(activeNote.id, {
-        content: `${activeNote.content}${prefix}${placeholder}${suffix}`,
-      })
-      return
-    }
-    const start = el.selectionStart
-    const end = el.selectionEnd
-    const selected = activeNote.content.slice(start, end) || placeholder
-    const next =
-      activeNote.content.slice(0, start) + prefix + selected + suffix + activeNote.content.slice(end)
-    onUpdateNote(activeNote.id, { content: next })
-    setTimeout(() => {
-      el.focus()
-      const cursorStart = start + prefix.length
-      el.setSelectionRange(cursorStart, cursorStart + selected.length)
-    }, 0)
+    noteEditorRef.current?.insertFormat(prefix, suffix, placeholder)
   }
 
   // Compute all known subfolder paths inside the active course (from both docs and explicit subfolders)
@@ -1326,7 +1313,7 @@ export function LibraryView({
                   </div>
                 </div>
 
-                {/* Markdown Formatting Toolbar */}
+                {/* Markdown & LaTeX Formatting Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/60 bg-[#11141b] px-6 py-1.5">
                   <div className="flex flex-wrap items-center gap-0.5">
                     <button
@@ -1377,43 +1364,113 @@ export function LibraryView({
                     >
                       <Quote className="h-3.5 w-3.5" />
                     </button>
+
+                    <span className="mx-1 h-4 w-px bg-zinc-800" />
+
                     <button
                       type="button"
-                      onClick={() => insertNoteFormat('$', '$', 'x')}
-                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                      title="行内公式"
+                      onClick={() => {
+                        if (noteViewMode === 'preview') setNoteViewMode('split')
+                        setTimeout(() => noteEditorRef.current?.openFormulaModal(), 0)
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20"
+                      title="打开可视化 LaTeX 公式编辑器 (Ctrl+M)"
                     >
-                      <Sigma className="h-3.5 w-3.5" />
+                      <Sigma className="h-3 w-3" />
+                      公式盒
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (noteViewMode === 'preview') setNoteViewMode('split')
+                        setTimeout(() => noteEditorRef.current?.openSymbolPicker(), 0)
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
+                      title="中文/英文搜索 LaTeX 符号（也可直接在正文中输入 /）"
+                    >
+                      / 符号
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                    <div className="flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setNoteViewMode('edit')}
+                        className={`rounded px-2 py-0.5 font-medium transition ${
+                          noteViewMode === 'edit'
+                            ? 'bg-zinc-800 text-zinc-100'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNoteViewMode('split')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                          noteViewMode === 'split'
+                            ? 'bg-zinc-800 text-zinc-100'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                        title="左侧输入，右侧实时渲染规整 LaTeX 排版"
+                      >
+                        <Columns2 className="h-3 w-3" />
+                        分栏
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNoteViewMode('preview')}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                          noteViewMode === 'preview'
+                            ? 'bg-zinc-800 text-zinc-100'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Eye className="h-3 w-3" />
+                        预览
+                      </button>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => onOpenNoteInFloatingPad(activeNote.id, 'draw')}
                       className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
                     >
                       <Pen className="h-3 w-3" />
-                      {activeNote.sketchDataUrl ? '编辑关联画板' : '添加画板草图'}
+                      {activeNote.sketchDataUrl ? '编辑画板' : '画板'}
                     </button>
-                    <span>
-                      {activeNote.content.trim().length} 字 · 更新于{' '}
-                      {formatShortTime(activeNote.updatedAt)}
+                    <span className="hidden lg:inline">
+                      {activeNote.content.trim().length} 字 · {formatShortTime(activeNote.updatedAt)}
                     </span>
                   </div>
                 </div>
 
-                {/* Split Text + Optional Sketch Preview */}
+                {/* Split Markdown+LaTeX Editor & Live KaTeX Preview + Optional Sketch */}
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                  <textarea
-                    ref={noteTextareaRef}
-                    value={activeNote.content}
-                    onChange={(e) => onUpdateNote(activeNote.id, { content: e.target.value })}
-                    placeholder="开始记录课程笔记..."
-                    className="flex-1 resize-none bg-[#0c0e12] px-8 py-6 font-sans text-sm leading-7 text-zinc-200 placeholder-zinc-600 outline-none"
-                  />
+                  {noteViewMode !== 'preview' && (
+                    <MathEnhancedTextarea
+                      ref={noteEditorRef}
+                      value={activeNote.content}
+                      onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
+                      pickerPlacement="inset-top"
+                      placeholder="开始记录课程笔记... 输入 / 中文搜符号，;a 空格出 α，Ctrl+M 打开可视化公式盒"
+                      containerClassName={`min-h-0 flex-1 ${
+                        noteViewMode === 'split' ? 'border-r border-zinc-800/80' : ''
+                      }`}
+                      className="h-full flex-1 resize-none bg-[#0c0e12] px-7 py-6 font-sans text-sm leading-7 text-zinc-200 placeholder-zinc-600 outline-none"
+                    />
+                  )}
+                  {noteViewMode !== 'edit' && (
+                    <div className="min-h-0 flex-1 overflow-y-auto bg-[#0b0d12] px-8 py-6">
+                      <MarkdownMathView
+                        content={activeNote.content}
+                        emptyText="实时 LaTeX 排版预览区：在左侧输入文字、/ 符号或按 Ctrl+M 插入可视化公式"
+                      />
+                    </div>
+                  )}
                   {activeNote.sketchDataUrl && (
-                    <aside className="flex w-72 shrink-0 flex-col border-l border-zinc-800/80 bg-[#0f1218] p-4">
+                    <aside className="flex w-64 shrink-0 flex-col border-l border-zinc-800/80 bg-[#0f1218] p-4">
                       <div className="mb-2 flex items-center justify-between text-xs">
                         <span className="font-medium text-zinc-300">关联手写画板</span>
                         <button
@@ -1421,7 +1478,7 @@ export function LibraryView({
                           onClick={() => onOpenNoteInFloatingPad(activeNote.id, 'draw')}
                           className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-zinc-800"
                         >
-                          在浮窗中绘制
+                          浮窗绘制
                         </button>
                       </div>
                       <div

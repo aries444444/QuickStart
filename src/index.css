@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@import "mathlive/fonts.css";
 
 @layer base {
   body {
@@ -128,6 +129,50 @@
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.35rem 0;
+}
+
+.qs-prose-compact {
+  line-height: 1.6;
+  font-size: 0.78rem;
+}
+.qs-prose-compact p {
+  margin-bottom: 0.35rem;
+}
+.qs-prose-compact p:last-child {
+  margin-bottom: 0;
+}
+.qs-prose-compact h1,
+.qs-prose-compact h2,
+.qs-prose-compact h3 {
+  font-size: 0.9rem;
+  margin-top: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+.qs-prose-compact .katex-display {
+  margin: 0.35rem 0;
+  padding: 0.15rem 0;
+}
+
+/* Dark Minimalist MathLive Visual Equation Box */
+.qs-mathfield {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  font-size: 1.45rem;
+  color: #f4f4f5;
+  background: transparent;
+  border: none;
+  outline: none;
+  --caret-color: #38bdf8;
+  --selection-background-color: rgba(56, 189, 248, 0.3);
+  --selection-color: #ffffff;
+  --contains-highlight-background-color: rgba(56, 189, 248, 0.12);
+  --primary: #38bdf8;
+  --placeholder-color: #71717a;
+}
+.qs-mathfield::part(virtual-keyboard-toggle),
+.qs-mathfield::part(menu-toggle) {
+  display: none;
 }
 
 /* PDF.js Selectable Text Layer Overlay */

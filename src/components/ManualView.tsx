@@ -151,6 +151,10 @@ export function ManualView() {
                   <code>.md</code>，以及一键汇总本课原位注释为新笔记）。按 <code>Alt + N</code>{' '}
                   或点击顶栏「随手记」打开浮窗时，可直接选择新建一篇课程笔记或点选已有课程笔记继续编写与手绘，文字与画板实时双向同步。
                 </li>
+                <li>
+                  <strong className="text-zinc-100">可视化 LaTeX 公式与免背符号输入：</strong>
+                  在课程笔记、随手记与原位注释中均支持三种零负担公式输入：按 <code>Ctrl + M</code>（或点工具栏「公式盒」）打开所见即所得可视化公式框；输入 <code>/</code> 后用中文或英文快搜符号（如 <code>/积分</code>、<code>/极限</code>、<code>/属于</code>）；或敲短码加空格自动转为标准 LaTeX（如 <code>;a</code>→α、<code>;all</code>→∀、<code>;inf</code>→∞、<code>;-&gt;</code>→→）。所有公式均通过 KaTeX 毫秒级实时渲染，无需编译。
+                </li>
               </ul>
             </div>
           )}
@@ -161,6 +165,9 @@ export function ManualView() {
               <div className="divide-y divide-zinc-800/80 rounded-lg border border-zinc-800 bg-zinc-950/60">
                 {[
                   ['Alt + N', '在任意页面一键唤出 / 关闭「随手记」笔记与画笔浮窗'],
+                  ['Ctrl + M', '在笔记或注释输入框中打开可视化 LaTeX 公式盒（光标在已有公式内可直接可视化修改）'],
+                  ['/ + 中文或英文', '在笔记或注释中输入 / 呼出 LaTeX 符号快搜（如 /积分、/属于、/矩阵）'],
+                  [';短码 + 空格', '快速插入高频 LaTeX 符号（如 ;a ;e ;d ;inf ;all ;ex ;in ;le ;-> ;=>）'],
                   ['Esc', '关闭当前翻译/注释弹窗，或退出翻译/注释模式回到浏览状态'],
                   ['鼠标中键点击标签页', '快速关闭对应的已打开文档标签页'],
                   ['全局拖放文件', '在工作区任意位置拖入本地文件，自动添加到当前课程文件夹'],
