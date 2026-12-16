@@ -1,31 +1,48 @@
 import { useState } from 'react'
 import {
   BookMarked,
+  FileOutput,
   FolderOpen,
   Highlighter,
   Keyboard,
   Languages,
   Plug,
+  Sparkles,
 } from 'lucide-react'
 
 const SECTIONS = [
   { id: 'overview', label: '快速开始', icon: BookMarked },
   { id: 'library', label: '课程与文件管理', icon: FolderOpen },
-  { id: 'translate', label: '划词翻译与自动 OCR', icon: Languages },
+  { id: 'convert', label: '内置格式转 PDF', icon: FileOutput },
+  { id: 'translate', label: '划词翻译与学科术语表', icon: Languages },
   { id: 'annotations', label: '原位注释与课程笔记', icon: Highlighter },
   { id: 'shortcuts', label: '快捷键与技巧', icon: Keyboard },
-  { id: 'architecture', label: '工具与后端扩展', icon: Plug },
+  { id: 'architecture', label: '工具与导出设置', icon: Plug },
 ] as const
 
 type SectionId = (typeof SECTIONS)[number]['id']
 
-export function ManualView() {
+interface ManualViewProps {
+  onReopenOnboarding?: () => void
+}
+
+export function ManualView({ onReopenOnboarding }: ManualViewProps) {
   const [active, setActive] = useState<SectionId>('overview')
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-8">
-      <div className="border-b border-zinc-800/90 pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 pb-5">
         <h1 className="text-xl font-semibold tracking-tight text-zinc-100">使用手册</h1>
+        {onReopenOnboarding && (
+          <button
+            type="button"
+            onClick={onReopenOnboarding}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+            重新查看新手引导
+          </button>
+        )}
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-8 md:grid-cols-12">
@@ -105,25 +122,58 @@ export function ManualView() {
             </div>
           )}
 
-          {active === 'translate' && (
+          {active === 'convert' && (
             <div className="space-y-4">
-              <h2 className="text-base font-semibold text-zinc-100">划词翻译与自动 OCR</h2>
+              <h2 className="text-base font-semibold text-zinc-100">内置格式转 PDF（兼容 PPT / Word / 图片 / 笔记）</h2>
+              <p>
+                为了让 PPT、Word、Excel、图片和课程笔记都能无缝使用完整的 PDF 阅读体验（光标划词翻译、5 色原位高亮批注、翻页记忆等），QuickStart 内置了本地格式转 PDF 能力：
+              </p>
               <ul className="list-disc space-y-2.5 pl-4">
                 <li>
-                  <strong className="text-zinc-100">划词即译：</strong>
-                  在阅读标签页点击顶部「翻译」进入翻译模式，用鼠标光标拖动选取文档中的任意文字，松开即弹出悬浮译文卡片。
+                  <strong className="text-zinc-100">PPT / Word / Excel 导入自动转换：</strong>
+                  向课程文件夹导入 <code>.ppt / .pptx / .doc / .docx / .xls / .xlsx</code> 时，桌面端会在后台静默检测并优先调用本机已安装的{' '}
+                  <strong className="text-zinc-100">Microsoft Office</strong>（Windows）或{' '}
+                  <strong className="text-zinc-100">LibreOffice</strong>（Windows / macOS）将其无损转为原版排版 PDF 副本；若电脑未安装 Office/LibreOffice，则自动降级为内置轻量解析引擎提取文字与页面，不会报错卡住。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">扫描件 / 图片区域翻译：</strong>
-                  当打开图片或无内嵌文字层的扫描版 PDF 时，翻译模式自动切换为鼠标框选区域 OCR 并即时翻译。
+                  <strong className="text-zinc-100">图片一键转 PDF：</strong>
+                  在文件列表点击图片右侧的「转 PDF」按钮，可直接由纯前端内置引擎封为 PDF 副本，支持 PDF 缩放、框选 OCR 翻译与 5 色原位批注。
                 </li>
                 <li>
-                  <strong className="text-zinc-100">导入自动 OCR：</strong>
-                  OCR 作为自动化流程在导入文档或翻到扫描页时于后台静默完成，无需手动点击识别按钮。
+                  <strong className="text-zinc-100">课程笔记（含 LaTeX 公式）导出 PDF：</strong>
+                  在课程笔记编辑页右上角点击「导出 PDF」，可直接把 Markdown 与规整的 KaTeX 数学公式渲染并保存为印刷级 PDF。
+                </li>
+                <li>
+                  <strong className="text-zinc-100">源文件绝对安全：</strong>
+                  所有格式转换均在软件内部生成独立副本，绝不会修改或覆盖你硬盘上的原始 PPT / Word / 图片文件。
+                </li>
+              </ul>
+            </div>
+          )}
+
+          {active === 'translate' && (
+            <div className="space-y-4">
+              <h2 className="text-base font-semibold text-zinc-100">划词翻译、学科隔离与术语表</h2>
+              <ul className="list-disc space-y-2.5 pl-4">
+                <li>
+                  <strong className="text-zinc-100">划词即译与断行清洗：</strong>
+                  在阅读标签页点击顶部「翻译」进入翻译模式，用光标选取任意文字即弹出可拖动译文浮窗；系统会自动修复 PDF 断行与连字符并保护内联数学公式。
+                </li>
+                <li>
+                  <strong className="text-zinc-100">课程级学科模式（互不干扰）：</strong>
+                  在每个课程顶部可独立选择学科（默认「通用学术」，可选数学 / 物理 / 计算机 / 经济金融 / 生物医学 / 人文社科）。设定为「数学」仅增强该课程的数理术语准确率，不会影响其他学科课程。
+                </li>
+                <li>
+                  <strong className="text-zinc-100">本课专属术语表（Glossary）：</strong>
+                  点击课程顶部的「术语表」按钮，或在划词译文浮窗中点「+ 记术语」，即可随时维护本课程专属专业词对照；走免费通道时译文下方会高亮展示本句命中的专业术语，走 AI / API 通道时会自动注入提示词精准翻译。
+                </li>
+                <li>
+                  <strong className="text-zinc-100">扫描件 / 图片自动 OCR 与区域翻译：</strong>
+                  导入图片或翻到扫描版 PDF 时于后台静默完成 OCR；翻译模式下可直接框选区域识别并翻译。
                 </li>
                 <li>
                   <strong className="text-zinc-100">译文转注释：</strong>
-                  悬浮译文卡片支持一键「复制译文」或「存为原位高亮注释」。
+                  悬浮译文卡片支持一键「复制」或「存为原位注释」。
                 </li>
               </ul>
             </div>

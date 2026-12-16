@@ -1,18 +1,40 @@
 import { translateViaBackend } from '../api/client'
-import type { AppSettings, BackendHealth } from '../types'
+import type { AppSettings, BackendHealth, CourseDiscipline, GlossaryEntry } from '../types'
+import {
+  getDisciplineMeta,
+  matchGlossaryTerms,
+  preprocessPdfSelectionForTranslation,
+  protectMathForMT,
+  type MatchedGlossaryTerm,
+} from './glossary'
 
-// Instant in-memory + session cache (0ms for repeated terms/sentences)
-const translationCache = new Map<string, { translatedText: string; usedProvider: string }>()
-const MAX_CACHE_ENTRIES = 300
-
-function getCacheKey(text: string, targetLang: string, provider: string): string {
-  return `${provider}::${targetLang}::${text}`
+export interface TranslationContext {
+  discipline?: CourseDiscipline
+  glossary?: GlossaryEntry[]
+  courseName?: string
 }
 
-function saveToCache(
-  key: string,
-  value: { translatedText: string; usedProvider: string },
-): void {
+export interface TranslationResult {
+  translatedText: string
+  usedProvider: string
+  matchedTerms: MatchedGlossaryTerm[]
+}
+
+// Instant in-memory + session cache (0ms for repeated terms/sentences)
+const translationCache = new Map<string, TranslationResult>()
+const MAX_CACHE_ENTRIES = 300
+
+function getCacheKey(
+  text: string,
+  targetLang: string,
+  provider: string,
+  discipline: string,
+  glossarySig: string,
+): string {
+  return `${provider}::${targetLang}::${discipline}::${glossarySig}::${text}`
+}
+
+function saveToCache(key: string, value: TranslationResult): void {
   if (translationCache.size >= MAX_CACHE_ENTRIES) {
     const firstKey = translationCache.keys().next().value
     if (firstKey) translationCache.delete(firstKey)
@@ -66,8 +88,8 @@ function splitIntoChunks(text: string, maxChars: number): string[] {
 }
 
 async function translateViaGoogleFree(text: string, targetLang: string): Promise<string> {
-  const chunks = splitIntoChunks(text, 1400)
-  // Parallelize chunks with fast 2.8s timeout so blocked networks fail fast instead of hanging 20s
+  const { masked, restore } = protectMathForMT(text)
+  const chunks = splitIntoChunks(masked, 1400)
   const translatedChunks = await Promise.all(
     chunks.map(async (chunk) => {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(chunk)}`
@@ -80,11 +102,12 @@ async function translateViaGoogleFree(text: string, targetLang: string): Promise
       return data[0].map((seg: [string]) => seg?.[0] ?? '').join('').trim()
     }),
   )
-  return translatedChunks.join('\n\n')
+  return restore(translatedChunks.join('\n\n'))
 }
 
 async function translateViaMyMemory(text: string, targetLang: string): Promise<string> {
-  const chunks = splitIntoChunks(text, 450)
+  const { masked, restore } = protectMathForMT(text)
+  const chunks = splitIntoChunks(masked, 450)
   const langPair = targetLang === 'en' ? 'zh-CN|en' : 'en|zh-CN'
   const translatedChunks = await Promise.all(
     chunks.map(async (chunk) => {
@@ -97,20 +120,32 @@ async function translateViaMyMemory(text: string, targetLang: string): Promise<s
       return translated.trim()
     }),
   )
-  return translatedChunks.join('\n\n')
+  return restore(translatedChunks.join('\n\n'))
 }
 
 async function translateViaOpenAICompatible(
   text: string,
   settings: AppSettings,
+  discipline: CourseDiscipline,
+  matchedTerms: MatchedGlossaryTerm[],
 ): Promise<string> {
   if (!settings.aiApiKey.trim()) {
-    throw new Error('请先在「设置 → 翻译与 OCR」填写 API Key，或切换到本地离线后端翻译')
+    throw new Error('请先在「设置 → 翻译与 OCR」填写 API Key，或切换到免费 / 本地翻译通道')
   }
 
   const baseUrl = settings.aiApiBaseUrl.replace(/\/+$/, '') || 'https://api.openai.com/v1'
   const model = settings.aiModel.trim() || 'gpt-4o-mini'
   const targetName = settings.targetLang === 'en' ? 'English' : '简体中文'
+  const discMeta = getDisciplineMeta(discipline)
+
+  const glossaryBlock =
+    matchedTerms.length > 0
+      ? `\nFollow this course-specific glossary strictly when these terms appear:\n${matchedTerms
+          .map((m) => `- ${m.term} => ${m.translation}`)
+          .join('\n')}`
+      : ''
+
+  const systemPrompt = `You are a precise academic translator specializing in ${discMeta.promptHint}. Translate accurately into ${targetName}. Preserve LaTeX formulas ($...$, $$...$$), mathematical symbols, and variable names intact.${glossaryBlock}\nOutput only the translation.`
 
   const response = await fetchWithTimeout(
     `${baseUrl}/chat/completions`,
@@ -124,10 +159,7 @@ async function translateViaOpenAICompatible(
         model,
         temperature: 0.15,
         messages: [
-          {
-            role: 'system',
-            content: `Translate accurately into ${targetName}. Keep LaTeX formulas ($...$, $$...$$) and technical terms intact. Output only the translation.`,
-          },
+          { role: 'system', content: systemPrompt },
           { role: 'user', content: text },
         ],
       }),
@@ -152,49 +184,64 @@ export async function translateText(
   text: string,
   settings: AppSettings,
   backendHealth: BackendHealth,
-): Promise<{ translatedText: string; usedProvider: string }> {
-  const cleaned = text.trim()
+  context?: TranslationContext,
+): Promise<TranslationResult> {
+  const cleaned = preprocessPdfSelectionForTranslation(text)
   if (!cleaned) {
     throw new Error('请先选取要翻译的文字')
   }
+
+  const discipline: CourseDiscipline = context?.discipline ?? 'general'
+  const customGlossary = context?.glossary ?? []
+  const matchedTerms = matchGlossaryTerms(cleaned, discipline, customGlossary)
 
   const useBackend =
     backendHealth.online &&
     backendHealth.capabilities?.translation &&
     (settings.translationProvider === 'backend' || settings.preferBackend)
 
+  const glossarySig = matchedTerms.map((m) => `${m.term}=${m.translation}`).join('|')
   const cacheKey = getCacheKey(
     cleaned,
     settings.targetLang,
     useBackend ? 'backend' : settings.translationProvider,
+    discipline,
+    glossarySig,
   )
   const cached = translationCache.get(cacheKey)
   if (cached) {
     return { ...cached, usedProvider: `${cached.usedProvider} · 缓存` }
   }
 
-  let result: { translatedText: string; usedProvider: string }
+  let translatedText = ''
+  let usedProvider = ''
 
   if (useBackend) {
     const res = await translateViaBackend(settings, cleaned)
-    result = { translatedText: res.translatedText, usedProvider: res.provider }
+    translatedText = res.translatedText
+    usedProvider = res.provider
   } else if (settings.translationProvider === 'openai-compatible') {
-    const translatedText = await translateViaOpenAICompatible(cleaned, settings)
-    result = { translatedText, usedProvider: `API (${settings.aiModel || 'gpt-4o-mini'})` }
+    translatedText = await translateViaOpenAICompatible(cleaned, settings, discipline, matchedTerms)
+    usedProvider = `API (${settings.aiModel || 'gpt-4o-mini'})`
   } else if (settings.translationProvider === 'free-mymemory') {
-    const translatedText = await translateViaMyMemory(cleaned, settings.targetLang)
-    result = { translatedText, usedProvider: 'MyMemory' }
+    translatedText = await translateViaMyMemory(cleaned, settings.targetLang)
+    usedProvider = 'MyMemory'
   } else {
-    // Race / fast-fail Google (2.8s timeout) -> instant fallback to MyMemory
     try {
-      const translatedText = await translateViaGoogleFree(cleaned, settings.targetLang)
-      result = { translatedText, usedProvider: 'Google' }
+      translatedText = await translateViaGoogleFree(cleaned, settings.targetLang)
+      usedProvider = 'Google'
     } catch {
-      const translatedText = await translateViaMyMemory(cleaned, settings.targetLang)
-      result = { translatedText, usedProvider: 'MyMemory' }
+      translatedText = await translateViaMyMemory(cleaned, settings.targetLang)
+      usedProvider = 'MyMemory'
     }
   }
 
+  const discLabel = discipline !== 'general' ? ` · ${getDisciplineMeta(discipline).label}` : ''
+  const result: TranslationResult = {
+    translatedText,
+    usedProvider: `${usedProvider}${discLabel}`,
+    matchedTerms,
+  }
   saveToCache(cacheKey, result)
   return result
 }

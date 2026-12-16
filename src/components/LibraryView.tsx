@@ -11,6 +11,7 @@ import {
   Edit2,
   Eye,
   FileCode2,
+  FileOutput,
   FilePlus2,
   FileSpreadsheet,
   FileText,
@@ -24,6 +25,7 @@ import {
   Highlighter,
   Image as ImageIcon,
   Italic,
+  Languages,
   List,
   Loader2,
   NotebookPen,
@@ -43,12 +45,15 @@ import {
   formatFileSize,
   getDocumentKindMeta,
 } from '../lib/documents'
+import { exportNoteAsPdf } from '../lib/convertToPdf'
 import { saveExportFile } from '../lib/export'
+import { BUILTIN_DISCIPLINE_GLOSSARY, COURSE_DISCIPLINES, getDisciplineMeta } from '../lib/glossary'
 import { HIGHLIGHT_COLORS } from '../lib/storage'
 import { MarkdownMathView } from './MarkdownMathView'
 import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 import type {
   AppSettings,
+  CourseDiscipline,
   CourseFolder,
   CourseNote,
   DocumentAnnotation,
@@ -75,6 +80,7 @@ interface LibraryViewProps {
   onRenameDoc: (docId: string, title: string) => void
   onMoveDocs: (docIds: string[], targetFolderId: string, targetSubPath?: string) => void
   onDeleteDocs: (docIds: string[]) => void
+  onConvertDocToPdf: (doc: DocumentItem) => void
   onImportFiles: (
     folderId: string,
     files: FileList | File[],
@@ -150,6 +156,7 @@ export function LibraryView({
   onRenameDoc,
   onMoveDocs,
   onDeleteDocs,
+  onConvertDocToPdf,
   onImportFiles,
   onCreateNote,
   onUpdateNote,
@@ -189,11 +196,15 @@ export function LibraryView({
   const [editingDocTitle, setEditingDocTitle] = useState('')
   const [movingDocId, setMovingDocId] = useState<string | null>(null)
 
-  // Course editing / delete confirmation
+  // Course editing / delete confirmation / glossary modal
   const [editingFolder, setEditingFolder] = useState(false)
   const [folderNameDraft, setFolderNameDraft] = useState('')
   const [folderDescDraft, setFolderDescDraft] = useState('')
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<CourseFolder | null>(null)
+  const [glossaryModalOpen, setGlossaryModalOpen] = useState(false)
+  const [newGlossaryTerm, setNewGlossaryTerm] = useState('')
+  const [newGlossaryTrans, setNewGlossaryTrans] = useState('')
+  const [exportingNotePdf, setExportingNotePdf] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
@@ -444,6 +455,45 @@ export function LibraryView({
     onNotify(res.savedPath ? `已导出至 ${res.savedPath}` : `已导出「${note.title}」`, 'success')
   }
 
+  const handleExportSingleNotePdf = async (note: CourseNote) => {
+    setExportingNotePdf(true)
+    try {
+      const res = await exportNoteAsPdf(note.title, note.content || `# ${note.title}\n`, settings)
+      onNotify(
+        res.savedPath
+          ? `PDF 已导出至 ${res.savedPath}`
+          : `已生成 PDF（${res.engine}）`,
+        'success',
+      )
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'PDF 导出失败', 'error')
+    } finally {
+      setExportingNotePdf(false)
+    }
+  }
+
+  const handleAddCourseGlossaryEntry = () => {
+    if (!activeFolder) return
+    const term = newGlossaryTerm.trim()
+    const translation = newGlossaryTrans.trim()
+    if (!term || !translation) return
+    const prev = activeFolder.glossary ?? []
+    const next = [
+      { id: `gl-${Date.now()}-${Math.floor(Math.random() * 1000)}`, term, translation },
+      ...prev.filter((g) => g.term.toLowerCase() !== term.toLowerCase()),
+    ]
+    onUpdateFolder(activeFolder.id, { glossary: next })
+    setNewGlossaryTerm('')
+    setNewGlossaryTrans('')
+    onNotify(`已添加本课术语「${term} → ${translation}」`, 'success')
+  }
+
+  const handleRemoveCourseGlossaryEntry = (id: string) => {
+    if (!activeFolder) return
+    const next = (activeFolder.glossary ?? []).filter((g) => g.id !== id)
+    onUpdateFolder(activeFolder.id, { glossary: next })
+  }
+
   const courseTotalAnnotations = folderDocs.reduce(
     (sum, doc) => sum + (annotationsMap[doc.id]?.length ?? 0),
     0,
@@ -602,6 +652,33 @@ export function LibraryView({
                       >
                         <Edit2 className="h-3 w-3" />
                         编辑
+                      </button>
+                      <select
+                        value={activeFolder.discipline ?? 'general'}
+                        onChange={(e) => {
+                          const disc = e.target.value as CourseDiscipline
+                          onUpdateFolder(activeFolder.id, { discipline: disc })
+                          onNotify(
+                            `本课翻译学科已设为「${getDisciplineMeta(disc).label}」（仅影响本课程）`,
+                            'success',
+                          )
+                        }}
+                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 outline-none hover:border-zinc-700"
+                        title="按课程独立设置翻译学科，不同课程互不干扰"
+                      >
+                        {COURSE_DISCIPLINES.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            学科：{d.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => setGlossaryModalOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-300 hover:bg-sky-500/20"
+                        title="管理本课程专属翻译术语表（含学科内置词库与自定义术语）"
+                      >
+                        <Languages className="h-3 w-3" />
+                        术语表 ({(activeFolder.glossary?.length ?? 0)})
                       </button>
                       <button
                         onClick={() => setConfirmDeleteFolder(activeFolder)}
@@ -1213,6 +1290,16 @@ export function LibraryView({
                                   </select>
                                 ) : (
                                   <>
+                                    {doc.kind !== 'pdf' && doc.isLocalUpload && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onConvertDocToPdf(doc)}
+                                        className="rounded p-1 text-sky-400/85 transition hover:bg-sky-500/15 hover:text-sky-200"
+                                        title="内置转为 PDF 副本（兼容划词翻译与 5 色原位注释，不改动原文件）"
+                                      >
+                                        <FileOutput className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1298,6 +1385,16 @@ export function LibraryView({
                     >
                       <Download className="h-3.5 w-3.5" />
                       导出 .md
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingNotePdf}
+                      onClick={() => handleExportSingleNotePdf(activeNote)}
+                      className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                      title="内置渲染含 LaTeX 公式的规整 PDF 并导出"
+                    >
+                      <FileOutput className="h-3.5 w-3.5" />
+                      {exportingNotePdf ? '生成中...' : '导出 PDF'}
                     </button>
                     <button
                       type="button"
@@ -1829,6 +1926,143 @@ export function LibraryView({
           </div>
         )}
       </div>
+
+      {/* Course-Scoped Discipline & Custom Glossary Modal */}
+      {glossaryModalOpen && activeFolder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setGlossaryModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#12151c] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Languages className="h-4 w-4 text-sky-400" />
+                <h3 className="text-sm font-semibold text-zinc-100">
+                  {activeFolder.name} · 课程翻译术语表
+                </h3>
+              </div>
+              <button
+                onClick={() => setGlossaryModalOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto p-5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3.5 py-2.5">
+                <span className="text-zinc-400">当前课程学科（仅作用于本课程，不影响其他学科）：</span>
+                <select
+                  value={activeFolder.discipline ?? 'general'}
+                  onChange={(e) =>
+                    onUpdateFolder(activeFolder.id, {
+                      discipline: e.target.value as CourseDiscipline,
+                    })
+                  }
+                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none"
+                >
+                  {COURSE_DISCIPLINES.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Add Custom Term */}
+              <div className="space-y-2">
+                <p className="font-medium text-zinc-300">添加本课自定义术语</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={newGlossaryTerm}
+                    onChange={(e) => setNewGlossaryTerm(e.target.value)}
+                    placeholder="原文术语（如 compact）"
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-600"
+                  />
+                  <span className="text-zinc-500">→</span>
+                  <input
+                    value={newGlossaryTrans}
+                    onChange={(e) => setNewGlossaryTrans(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddCourseGlossaryEntry()
+                    }}
+                    placeholder="标准译名（如 紧致）"
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCourseGlossaryEntry}
+                    className="shrink-0 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white"
+                  >
+                    添加
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom Terms List */}
+              <div className="space-y-1.5">
+                <p className="font-medium text-zinc-300">
+                  已添加自定义术语 ({activeFolder.glossary?.length ?? 0})
+                </p>
+                {(activeFolder.glossary?.length ?? 0) === 0 ? (
+                  <p className="rounded-lg border border-dashed border-zinc-800 px-3 py-3 text-center text-[11px] text-zinc-500">
+                    暂无自定义术语，划词翻译时也可在译文浮窗里一键收录
+                  </p>
+                ) : (
+                  <div className="max-h-40 divide-y divide-zinc-800/70 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/60">
+                    {(activeFolder.glossary ?? []).map((g) => (
+                      <div
+                        key={g.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-zinc-200">{g.term}</span>
+                          <span className="text-zinc-600">→</span>
+                          <span className="font-medium text-sky-300">{g.translation}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCourseGlossaryEntry(g.id)}
+                          className="rounded p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
+                          title="删除"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Built-in Discipline Glossary Preview */}
+              {(BUILTIN_DISCIPLINE_GLOSSARY[activeFolder.discipline ?? 'general']?.length ?? 0) >
+                0 && (
+                <div className="space-y-1.5">
+                  <p className="font-medium text-zinc-400">
+                    「{getDisciplineMeta(activeFolder.discipline).label}」内置学科词库（
+                    {BUILTIN_DISCIPLINE_GLOSSARY[activeFolder.discipline ?? 'general'].length} 词自动生效）
+                  </p>
+                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-zinc-800/70 bg-zinc-950/40 p-2.5">
+                    {BUILTIN_DISCIPLINE_GLOSSARY[activeFolder.discipline ?? 'general']
+                      .slice(0, 36)
+                      .map(([term, trans]) => (
+                        <span
+                          key={term}
+                          className="rounded border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[10px] text-zinc-300"
+                        >
+                          {term} → <span className="text-sky-300">{trans}</span>
+                        </span>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Course Confirmation Dialog */}
       {confirmDeleteFolder && (

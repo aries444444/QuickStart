@@ -25,8 +25,14 @@ import { DocumentReader } from './components/DocumentReader'
 import { FloatingNotePad } from './components/FloatingNotePad'
 import { LibraryView } from './components/LibraryView'
 import { ManualView } from './components/ManualView'
+import {
+  hasSeenOnboarding,
+  markOnboardingSeen,
+  OnboardingModal,
+} from './components/OnboardingModal'
 import { SettingsView } from './components/SettingsView'
 import { detectDocumentKind } from './lib/documents'
+import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf'
 import { syncDownloadDirToDesktop } from './lib/export'
 import {
   deleteUploadedDocuments,
@@ -101,7 +107,13 @@ export function App() {
   // Dashboard is the top-level gateway
   const [activeView, setActiveView] = useState<ActiveView>({ type: 'dashboard' })
   const [createCourseOpen, setCreateCourseOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => !hasSeenOnboarding())
   const [floatingPadOpen, setFloatingPadOpen] = useState(false)
+
+  const dismissOnboarding = useCallback(() => {
+    markOnboardingSeen()
+    setOnboardingOpen(false)
+  }, [])
   const [floatingNoteId, setFloatingNoteId] = useState<string | null>(null)
   const [floatingPadTab, setFloatingPadTab] = useState<'text' | 'draw'>('text')
 
@@ -405,12 +417,120 @@ export function App() {
     }
 
     for (const { item, file } of created) {
+      // Built-in Office (PPT/Word/Excel) -> PDF conversion so all PDF tools work seamlessly!
+      if (item.kind === 'pptx' || item.kind === 'docx' || item.kind === 'xlsx') {
+        updateDocument(item.id, {
+          ingestStatus: 'processing',
+          ingestMessage: '正在内置转换为 PDF...',
+        })
+        try {
+          const conv = await convertOfficeToPdf(file, item.kind)
+          if (conv.pdfFile) {
+            const upgraded: DocumentItem = {
+              ...item,
+              kind: 'pdf',
+              fileName: conv.pdfFile.name,
+              sizeBytes: conv.pdfFile.size,
+              ingestStatus: 'ready',
+              ingestMessage: `已内置转为 PDF（${conv.engine}）`,
+            }
+            setLocalFileMap((prev) => ({ ...prev, [item.id]: conv.pdfFile! }))
+            updateDocument(item.id, upgraded)
+            await saveUploadedDocument(upgraded, conv.pdfFile)
+            continue
+          }
+          if (conv.fallbackText) {
+            updateDocument(item.id, {
+              kind: 'markdown',
+              rawText: conv.fallbackText,
+              extractedPages: { 1: conv.fallbackText },
+              ingestStatus: 'ready',
+              ingestMessage: conv.note || `已提取内容（${conv.engine}）`,
+            })
+            continue
+          }
+        } catch {
+          // Fall through to standard ingest below
+        }
+      }
+
       const result = await runAutoIngestOnImport(item, file, settings, backendHealth, (msg) => {
         updateDocument(item.id, { ingestStatus: 'processing', ingestMessage: msg })
       })
       updateDocument(item.id, result)
     }
   }
+
+  const handleConvertDocToPdf = async (doc: DocumentItem) => {
+    const file = localFileMap[doc.id]
+    if (!file) {
+      notify('仅支持对本地导入的文件执行内置转 PDF', 'info')
+      return
+    }
+    notify(`正在将「${doc.title}」转换为 PDF...`, 'info')
+    try {
+      const conv = await convertDocumentFileToPdf(file, doc.kind)
+      if (!conv.pdfFile) {
+        notify(conv.note || '已打开浏览器打印导出 PDF 窗口', 'info')
+        return
+      }
+      const newId = `local-${slugify(doc.title)}-pdf-${Date.now()}`
+      const newItem: DocumentItem = {
+        id: newId,
+        folderId: doc.folderId,
+        subPath: doc.subPath || '',
+        title: `${doc.title} (PDF)`,
+        fileName: conv.pdfFile.name,
+        kind: 'pdf',
+        url: '',
+        sizeBytes: conv.pdfFile.size,
+        isLocalUpload: true,
+        ingestStatus: 'ready',
+        ingestMessage: `内置转换完成（${conv.engine}）`,
+      }
+      setLocalFileMap((prev) => ({ ...prev, [newId]: conv.pdfFile! }))
+      setDocuments((prev) => [newItem, ...prev])
+      await saveUploadedDocument(newItem, conv.pdfFile)
+      notify(`已生成 PDF 副本「${newItem.title}」（${conv.engine}）`, 'success')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'PDF 转换失败', 'error')
+    }
+  }
+
+  const handleAddGlossaryTerm = useCallback(
+    (folderId: string, term: string, translation: string) => {
+      const cleanTerm = term.trim()
+      const cleanTrans = translation.trim()
+      if (!cleanTerm || !cleanTrans) return
+      setFolders((prev) => {
+        const next = prev.map((f) => {
+          if (f.id !== folderId) return f
+          const list = f.glossary ?? []
+          const existsIdx = list.findIndex(
+            (g) => g.term.toLowerCase() === cleanTerm.toLowerCase(),
+          )
+          const updated =
+            existsIdx >= 0
+              ? list.map((g, i) =>
+                  i === existsIdx ? { ...g, term: cleanTerm, translation: cleanTrans } : g,
+                )
+              : [
+                  {
+                    id: `gl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                    term: cleanTerm,
+                    translation: cleanTrans,
+                  },
+                  ...list,
+                ]
+          return { ...f, glossary: updated, updatedAt: new Date().toISOString() }
+        })
+        saveFolders(next)
+        return next
+      })
+      notify(`已将「${cleanTerm} → ${cleanTrans}」加入本课术语表`, 'success')
+    },
+    [notify],
+  )
 
   const handleCreateCourseSubmit = async ({
     name,
@@ -747,6 +867,11 @@ export function App() {
           onClose={() => setFloatingPadOpen(false)}
           onNotify={notify}
         />
+        <OnboardingModal
+          open={onboardingOpen}
+          onDismiss={dismissOnboarding}
+          onOpenManual={() => setActiveView({ type: 'manual' })}
+        />
       </>
     )
   }
@@ -918,6 +1043,7 @@ export function App() {
             onRenameDoc={handleRenameDoc}
             onMoveDocs={handleMoveDocs}
             onDeleteDocs={handleDeleteDocs}
+            onConvertDocToPdf={handleConvertDocToPdf}
             onImportFiles={handleImportFiles}
             onCreateNote={handleCreateNote}
             onUpdateNote={handleUpdateNote}
@@ -928,7 +1054,9 @@ export function App() {
           />
         )}
 
-        {activeView.type === 'manual' && <ManualView />}
+        {activeView.type === 'manual' && (
+          <ManualView onReopenOnboarding={() => setOnboardingOpen(true)} />
+        )}
 
         {activeView.type === 'settings' && (
           <SettingsView
@@ -949,11 +1077,17 @@ export function App() {
         {openTabs.map((tab) => {
           const doc = documents.find((d) => d.id === tab.docId)
           if (!doc) return null
+          const docFolder = folders.find((f) => f.id === doc.folderId)
           const isVisible = activeView.type === 'doc' && activeView.docId === tab.docId
           return (
             <div key={tab.docId} className={isVisible ? 'block' : 'hidden'}>
               <DocumentReader
-                folderName={getFolderName(doc.folderId)}
+                folderName={docFolder?.name ?? '学习笔记'}
+                courseDiscipline={docFolder?.discipline ?? 'general'}
+                courseGlossary={docFolder?.glossary ?? []}
+                onAddGlossaryTerm={(term, translation) =>
+                  handleAddGlossaryTerm(doc.folderId, term, translation)
+                }
                 activeDoc={doc}
                 localFile={localFileMap[doc.id]}
                 annotations={annotationsMap[doc.id] ?? []}
@@ -991,6 +1125,13 @@ export function App() {
         onDeleteNote={(id) => handleDeleteNotes([id])}
         onClose={() => setFloatingPadOpen(false)}
         onNotify={notify}
+      />
+
+      {/* First-Run Dismissible Onboarding Guide */}
+      <OnboardingModal
+        open={onboardingOpen}
+        onDismiss={dismissOnboarding}
+        onOpenManual={() => setActiveView({ type: 'manual' })}
       />
 
       {/* Minimal Toast */}

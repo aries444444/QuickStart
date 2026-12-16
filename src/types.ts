@@ -33,10 +33,29 @@ export interface DocumentAnnotation {
   updatedAt: string
 }
 
+export type CourseDiscipline =
+  | 'general'
+  | 'math'
+  | 'physics'
+  | 'cs'
+  | 'economics'
+  | 'biomed'
+  | 'humanities'
+
+export interface GlossaryEntry {
+  id: string
+  term: string
+  translation: string
+}
+
 export interface CourseFolder {
   id: string
   name: string
   description?: string
+  /** Discipline preset for course-scoped translation accuracy (defaults to 'general') */
+  discipline?: CourseDiscipline
+  /** Course-scoped custom glossary terms (never pollutes other courses) */
+  glossary?: GlossaryEntry[]
   /** @deprecated Migrated into CourseNote[] */
   note?: string
   /** Explicitly created or imported empty subfolder paths (POSIX-style, e.g. "Lectures/Week1") */

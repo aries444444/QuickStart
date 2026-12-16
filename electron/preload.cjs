@@ -7,4 +7,6 @@ contextBridge.exposeInMainWorld('quickstartDesktop', {
   setDownloadDir: (dir) => ipcRenderer.invoke('quickstart:set-download-dir', dir),
   openFolder: (dir) => ipcRenderer.invoke('quickstart:open-folder', dir),
   saveFile: (payload) => ipcRenderer.invoke('quickstart:save-file', payload),
+  convertOfficeToPdf: (payload) => ipcRenderer.invoke('quickstart:convert-office-to-pdf', payload),
+  renderHtmlToPdf: (payload) => ipcRenderer.invoke('quickstart:render-html-to-pdf', payload),
 })

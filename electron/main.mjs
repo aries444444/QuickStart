@@ -1,9 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -92,6 +96,165 @@ function registerIpcHandlers() {
       fs.writeFileSync(fullPath, String(content ?? ''), 'utf8')
     }
     return { ok: true, savedPath: fullPath }
+  })
+
+  ipcMain.handle('quickstart:convert-office-to-pdf', async (_, payload) => {
+    const { fileName, base64Data } = payload || {}
+    const safeName = sanitizeFileName(fileName || 'document.pptx')
+    const ext = path.extname(safeName).toLowerCase()
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-conv-'))
+    const inputPath = path.join(tempDir, safeName)
+    const outputPath = path.join(tempDir, `${path.basename(safeName, ext)}.pdf`)
+
+    try {
+      const rawB64 = String(base64Data || '').replace(/^data:[^;]+;base64,/, '')
+      fs.writeFileSync(inputPath, Buffer.from(rawB64, 'base64'))
+
+      // 1. On Windows, try silent Microsoft Office COM automation first (highest fidelity)
+      if (process.platform === 'win32') {
+        let psScript = ''
+        if (ext === '.ppt' || ext === '.pptx') {
+          psScript = `
+$ErrorActionPreference = 'Stop'
+$app = New-Object -ComObject PowerPoint.Application
+try {
+  $pres = $app.Presentations.Open($env:QS_IN, $true, $false, $false)
+  $pres.SaveAs($env:QS_OUT, 32)
+  $pres.Close()
+} finally {
+  $app.Quit()
+}
+`
+        } else if (ext === '.doc' || ext === '.docx') {
+          psScript = `
+$ErrorActionPreference = 'Stop'
+$app = New-Object -ComObject Word.Application
+$app.Visible = $false
+$app.DisplayAlerts = 0
+try {
+  $doc = $app.Documents.Open($env:QS_IN, $false, $true)
+  $doc.ExportAsFixedFormat($env:QS_OUT, 17)
+  $doc.Close($false)
+} finally {
+  $app.Quit()
+}
+`
+        } else if (ext === '.xls' || ext === '.xlsx') {
+          psScript = `
+$ErrorActionPreference = 'Stop'
+$app = New-Object -ComObject Excel.Application
+$app.Visible = $false
+$app.DisplayAlerts = $false
+try {
+  $wb = $app.Workbooks.Open($env:QS_IN, 0, $true)
+  $wb.ExportAsFixedFormat(0, $env:QS_OUT)
+  $wb.Close($false)
+} finally {
+  $app.Quit()
+}
+`
+        }
+
+        if (psScript) {
+          try {
+            await execFileAsync(
+              'powershell.exe',
+              ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+              {
+                timeout: 60000,
+                windowsHide: true,
+                env: { ...process.env, QS_IN: inputPath, QS_OUT: outputPath },
+              },
+            )
+            if (fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+              const pdfBase64 = fs.readFileSync(outputPath).toString('base64')
+              return { ok: true, pdfBase64, engine: 'Microsoft Office' }
+            }
+          } catch (officeErr) {
+            log(`Office COM convert skipped: ${officeErr?.message || officeErr}`)
+          }
+        }
+      }
+
+      // 2. Fallback: Try LibreOffice headless (Windows / macOS / Linux)
+      const sofficeCandidates =
+        process.platform === 'darwin'
+          ? ['/Applications/LibreOffice.app/Contents/MacOS/soffice', 'soffice']
+          : process.platform === 'win32'
+            ? [
+                'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+                'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+                'soffice',
+              ]
+            : ['soffice', 'libreoffice']
+
+      for (const bin of sofficeCandidates) {
+        if (bin.includes(path.sep) && !fs.existsSync(bin)) continue
+        try {
+          await execFileAsync(bin, ['--headless', '--convert-to', 'pdf', '--outdir', tempDir, inputPath], {
+            timeout: 60000,
+            windowsHide: true,
+          })
+          if (fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+            const pdfBase64 = fs.readFileSync(outputPath).toString('base64')
+            return { ok: true, pdfBase64, engine: 'LibreOffice' }
+          }
+        } catch (loErr) {
+          log(`LibreOffice convert attempt (${bin}) failed: ${loErr?.message || loErr}`)
+        }
+      }
+
+      return {
+        ok: false,
+        error: '未检测到本机 Microsoft Office 或 LibreOffice，已切换至内置轻量转换',
+      }
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    } finally {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  })
+
+  ipcMain.handle('quickstart:render-html-to-pdf', async (_, payload) => {
+    const { html, landscape } = payload || {}
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-htmlpdf-'))
+    const htmlPath = path.join(tempDir, 'render.html')
+    let hiddenWin = null
+    try {
+      fs.writeFileSync(htmlPath, String(html || ''), 'utf8')
+      hiddenWin = new BrowserWindow({
+        show: false,
+        width: landscape ? 1280 : 900,
+        height: landscape ? 720 : 1200,
+        webPreferences: {
+          sandbox: false,
+          contextIsolation: true,
+        },
+      })
+      await hiddenWin.loadFile(htmlPath)
+      // Wait briefly for web fonts & KaTeX layout
+      await new Promise((r) => setTimeout(r, 250))
+      const pdfBuffer = await hiddenWin.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        landscape: Boolean(landscape),
+        margins: { top: 0.45, bottom: 0.45, left: 0.45, right: 0.45 },
+      })
+      return { ok: true, pdfBase64: pdfBuffer.toString('base64'), engine: '内置渲染引擎' }
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    } finally {
+      if (hiddenWin && !hiddenWin.isDestroyed()) hiddenWin.close()
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      } catch {
+        // Ignore cleanup
+      }
+    }
   })
 }
 

@@ -43,15 +43,18 @@ import {
   exportAnnotationsAsMarkdown,
   HIGHLIGHT_COLORS,
 } from '../lib/storage'
+import type { MatchedGlossaryTerm } from '../lib/glossary'
 import { translateText } from '../lib/translate'
 import { MarkdownMathView } from './MarkdownMathView'
 import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 import type {
   AppSettings,
   BackendHealth,
+  CourseDiscipline,
   DocumentAnnotation,
   DocumentItem,
   DocumentKind,
+  GlossaryEntry,
   HighlightColor,
   NormalizedRect,
 } from '../types'
@@ -60,6 +63,9 @@ type ReaderTool = 'browse' | 'translate' | 'annotate'
 
 interface DocumentReaderProps {
   folderName: string
+  courseDiscipline?: CourseDiscipline
+  courseGlossary?: GlossaryEntry[]
+  onAddGlossaryTerm?: (term: string, translation: string) => void
   activeDoc: DocumentItem
   localFile?: File
   annotations: DocumentAnnotation[]
@@ -75,6 +81,7 @@ interface TranslatePopoverState {
   originalText: string
   translatedText: string
   provider?: string
+  matchedTerms?: MatchedGlossaryTerm[]
   loading: boolean
   loadingLabel?: string
   error?: string
@@ -239,6 +246,9 @@ function HighlightedTextSurface({
 
 export function DocumentReader({
   folderName,
+  courseDiscipline = 'general',
+  courseGlossary = [],
+  onAddGlossaryTerm,
   activeDoc,
   localFile,
   annotations,
@@ -277,6 +287,9 @@ export function DocumentReader({
   const [annotationPopover, setAnnotationPopover] = useState<DraftAnnotationPopover | null>(null)
   const annEditorRef = useRef<MathTextareaHandle>(null)
   const [copiedTranslate, setCopiedTranslate] = useState(false)
+  const [addingGlossary, setAddingGlossary] = useState(false)
+  const [quickTermDraft, setQuickTermDraft] = useState('')
+  const [quickTransDraft, setQuickTransDraft] = useState('')
   const [dragBox, setDragBox] = useState<DragBox | null>(null)
 
   const translateReqRef = useRef(0)
@@ -488,16 +501,18 @@ export function DocumentReader({
       })
 
       try {
-        const { translatedText, usedProvider } = await translateText(
+        const { translatedText, usedProvider, matchedTerms } = await translateText(
           cleaned,
           settings,
           backendHealth,
+          { discipline: courseDiscipline, glossary: courseGlossary, courseName: folderName },
         )
         if (translateReqRef.current !== reqId) return
         setTranslatePopover({
           originalText: cleaned,
           translatedText,
           provider: usedProvider,
+          matchedTerms,
           loading: false,
           rects,
           textOffset,
@@ -724,12 +739,18 @@ export function DocumentReader({
           })
           return
         }
-        const { translatedText, usedProvider } = await translateText(ocrText, settings, backendHealth)
+        const { translatedText, usedProvider, matchedTerms } = await translateText(
+          ocrText,
+          settings,
+          backendHealth,
+          { discipline: courseDiscipline, glossary: courseGlossary, courseName: folderName },
+        )
         if (translateReqRef.current !== reqId) return
         setTranslatePopover({
           originalText: ocrText,
           translatedText,
           provider: usedProvider,
+          matchedTerms,
           loading: false,
           rects: [normRect],
           x,
@@ -1480,28 +1501,108 @@ export function DocumentReader({
             )}
           </div>
 
-          {!translatePopover.loading && !translatePopover.error && translatePopover.translatedText && (
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-800 pt-2.5 text-[11px]">
-              <button
-                onClick={async () => {
-                  await navigator.clipboard.writeText(translatePopover.translatedText)
-                  setCopiedTranslate(true)
-                  setTimeout(() => setCopiedTranslate(false), 1500)
+          {!translatePopover.loading &&
+            !translatePopover.error &&
+            translatePopover.matchedTerms &&
+            translatePopover.matchedTerms.length > 0 && (
+              <div className="mt-2.5 rounded-lg border border-sky-500/20 bg-sky-500/5 px-2.5 py-2">
+                <div className="mb-1 text-[10px] font-medium text-sky-300/90">
+                  本课专业术语对照
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {translatePopover.matchedTerms.map((m) => (
+                    <span
+                      key={m.term}
+                      className="rounded border border-sky-500/25 bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-200"
+                    >
+                      {m.term} → <strong className="text-sky-300">{m.translation}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+          {addingGlossary && onAddGlossaryTerm && (
+            <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2 text-[11px]">
+              <input
+                value={quickTermDraft}
+                onChange={(e) => setQuickTermDraft(e.target.value)}
+                placeholder="原文术语"
+                className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white outline-none"
+              />
+              <span className="text-slate-500">→</span>
+              <input
+                value={quickTransDraft}
+                onChange={(e) => setQuickTransDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && quickTermDraft.trim() && quickTransDraft.trim()) {
+                    onAddGlossaryTerm(quickTermDraft.trim(), quickTransDraft.trim())
+                    setAddingGlossary(false)
+                    setQuickTermDraft('')
+                    setQuickTransDraft('')
+                  }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-200 hover:text-white"
+                placeholder="精准译名"
+                className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (quickTermDraft.trim() && quickTransDraft.trim()) {
+                    onAddGlossaryTerm(quickTermDraft.trim(), quickTransDraft.trim())
+                    setAddingGlossary(false)
+                    setQuickTermDraft('')
+                    setQuickTransDraft('')
+                  }
+                }}
+                className="shrink-0 rounded bg-sky-500 px-2 py-1 font-medium text-slate-950 hover:bg-sky-400"
               >
-                {copiedTranslate ? (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-400" />
-                    已复制
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    复制译文
-                  </>
-                )}
+                保存
               </button>
+            </div>
+          )}
+
+          {!translatePopover.loading && !translatePopover.error && translatePopover.translatedText && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(translatePopover.translatedText)
+                    setCopiedTranslate(true)
+                    setTimeout(() => setCopiedTranslate(false), 1500)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200 hover:text-white"
+                >
+                  {copiedTranslate ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-400" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      复制
+                    </>
+                  )}
+                </button>
+                {onAddGlossaryTerm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingGlossary((v) => !v)
+                      if (!addingGlossary && translatePopover.originalText.length <= 40) {
+                        setQuickTermDraft(translatePopover.originalText)
+                        setQuickTransDraft(translatePopover.translatedText)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-sky-300 hover:bg-sky-500/20"
+                    title="将术语收录到本课术语表，仅影响本课程"
+                  >
+                    <Plus className="h-3 w-3" />
+                    记术语
+                  </button>
+                )}
+              </div>
 
               <button
                 onClick={() =>
@@ -1517,7 +1618,7 @@ export function DocumentReader({
                 className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 font-medium text-amber-200 hover:bg-amber-400/25"
               >
                 <Highlighter className="h-3 w-3" />
-                存为原位高亮注释
+                存为原位注释
               </button>
             </div>
           )}

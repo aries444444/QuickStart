@@ -12,6 +12,14 @@ interface DesktopBridge {
     content: string
     isBase64?: boolean
   }) => Promise<{ ok: boolean; savedPath: string }>
+  convertOfficeToPdf?: (payload: {
+    fileName: string
+    base64Data: string
+  }) => Promise<{ ok: boolean; pdfBase64?: string; engine?: string; error?: string }>
+  renderHtmlToPdf?: (payload: {
+    html: string
+    landscape?: boolean
+  }) => Promise<{ ok: boolean; pdfBase64?: string; engine?: string; error?: string }>
 }
 
 interface FsDirectoryHandleLike {
