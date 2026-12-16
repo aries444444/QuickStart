@@ -23,7 +23,7 @@
     "asarUnpack": [
       "build/icon.png"
     ],
-    "compression": "maximum",
+    "compression": "normal",
     "npmRebuild": false,
     "electronLanguages": [
       "zh-CN",
