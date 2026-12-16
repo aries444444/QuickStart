@@ -7,17 +7,23 @@ import {
   Highlighter,
   LayoutDashboard,
   Network,
-  Plug,
+  NotebookPen,
   Settings,
   StickyNote,
 } from 'lucide-react'
 import { PORTAL_MODULES, type PortalModuleDefinition } from '../services/modules'
-import { BUILTIN_TOOLS } from '../services/registry'
-import type { BackendHealth, CourseFolder, DocumentAnnotation, DocumentItem } from '../types'
+import type {
+  BackendHealth,
+  CourseFolder,
+  CourseNote,
+  DocumentAnnotation,
+  DocumentItem,
+} from '../types'
 
 interface DashboardViewProps {
   folders: CourseFolder[]
   documents: DocumentItem[]
+  notes: CourseNote[]
   annotationsMap: Record<string, DocumentAnnotation[]>
   backendHealth: BackendHealth
   floatingPadOpen: boolean
@@ -48,6 +54,7 @@ function ModuleIcon({
 export function DashboardView({
   folders,
   documents,
+  notes,
   annotationsMap,
   backendHealth,
   floatingPadOpen,
@@ -64,8 +71,8 @@ export function DashboardView({
   const stats = [
     { label: '课程文件夹', value: folders.length, icon: FolderOpen },
     { label: '文档资料', value: documents.length, icon: FileText },
+    { label: '课程笔记', value: notes.length, icon: NotebookPen },
     { label: '原位注释', value: totalAnnotations, icon: Highlighter },
-    { label: '已注册工具', value: BUILTIN_TOOLS.length, icon: Plug },
   ]
 
   return (
@@ -209,6 +216,7 @@ export function DashboardView({
             <div className="divide-y divide-zinc-800/70 overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/50">
               {folders.slice(0, 6).map((folder) => {
                 const count = documents.filter((d) => d.folderId === folder.id).length
+                const noteCount = notes.filter((n) => n.folderId === folder.id).length
                 const annCount = documents
                   .filter((d) => d.folderId === folder.id)
                   .reduce((sum, d) => sum + (annotationsMap[d.id]?.length ?? 0), 0)
@@ -231,6 +239,7 @@ export function DashboardView({
                     </div>
                     <div className="flex shrink-0 items-center gap-4 text-[11px] text-zinc-500">
                       <span>{count} 文件</span>
+                      <span>{noteCount} 笔记</span>
                       {annCount > 0 && <span className="text-amber-300/90">{annCount} 注释</span>}
                       <ArrowRight className="h-3.5 w-3.5 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:text-zinc-300" />
                     </div>

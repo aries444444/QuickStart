@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   ArrowUpRight,
   Bold,
   CheckSquare,
   Download,
   Eraser,
-  FolderOutput,
+  FolderOpen,
   Grid,
   Heading2,
   Highlighter,
@@ -14,9 +15,12 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  NotebookPen,
   Pen,
+  Plus,
   Quote,
   Redo2,
+  Search,
   Sigma,
   Square,
   StickyNote,
@@ -26,7 +30,7 @@ import {
   X,
 } from 'lucide-react'
 import { saveExportFile } from '../lib/export'
-import type { AppSettings } from '../types'
+import type { AppSettings, CourseFolder, CourseNote } from '../types'
 
 type PadTab = 'text' | 'draw'
 type DrawTool = 'pen' | 'highlighter' | 'line' | 'arrow' | 'rect' | 'eraser'
@@ -35,14 +39,21 @@ type CanvasGrid = 'none' | 'dots' | 'grid'
 interface FloatingNotePadProps {
   open: boolean
   settings: AppSettings
+  folders: CourseFolder[]
+  activeFolderId: string
+  notes: CourseNote[]
+  selectedNoteId: string | null
+  initialTab?: PadTab
+  onSelectNote: (noteId: string | null) => void
+  onCreateNote: (folderId: string, title?: string) => CourseNote
+  onUpdateNote: (
+    noteId: string,
+    patch: Partial<Pick<CourseNote, 'title' | 'content' | 'sketchDataUrl' | 'folderId'>>,
+  ) => void
+  onDeleteNote: (noteId: string) => void
   onClose: () => void
-  activeCourseName?: string
-  onAppendToCourseNote?: (markdown: string) => void
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void
 }
-
-const STORAGE_TEXT_KEY = 'quickstart:floating-note:text:v1'
-const STORAGE_DRAW_KEY = 'quickstart:floating-note:canvas:v1'
 
 const PEN_COLORS = [
   { id: 'white', hex: '#f4f4f5', label: '白' },
@@ -58,21 +69,46 @@ const STROKE_SIZES = [2, 4, 8, 14]
 const CANVAS_W = 900
 const CANVAS_H = 620
 
+function formatShortTime(iso: string): string {
+  try {
+    const d = new Date(iso)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  } catch {
+    return ''
+  }
+}
+
 export function FloatingNotePad({
   open,
   settings,
+  folders,
+  activeFolderId,
+  notes,
+  selectedNoteId,
+  initialTab = 'text',
+  onSelectNote,
+  onCreateNote,
+  onUpdateNote,
+  onDeleteNote,
   onClose,
-  activeCourseName,
-  onAppendToCourseNote,
   onNotify,
 }: FloatingNotePadProps) {
-  const [tab, setTab] = useState<PadTab>('text')
+  const [tab, setTab] = useState<PadTab>(initialTab)
   const [minimized, setMinimized] = useState(false)
   const [translucent, setTranslucent] = useState(false)
 
+  // Picker state (for creating a new note or resuming an existing course note)
+  const [newNoteFolderId, setNewNoteFolderId] = useState<string>(
+    activeFolderId || folders[0]?.id || '',
+  )
+  const [newNoteTitle, setNewNoteTitle] = useState('')
+  const [pickerFilterCourse, setPickerFilterCourse] = useState<string>('ALL')
+  const [pickerQuery, setPickerQuery] = useState('')
+
   // Window geometry (draggable + resizable)
-  const [pos, setPos] = useState({ x: Math.max(24, window.innerWidth - 460), y: 74 })
-  const [size, setSize] = useState({ width: 420, height: 480 })
+  const [pos, setPos] = useState({ x: Math.max(24, window.innerWidth - 470), y: 72 })
+  const [size, setSize] = useState({ width: 440, height: 520 })
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   )
@@ -83,14 +119,6 @@ export function FloatingNotePad({
     origH: number
   } | null>(null)
 
-  // Text note state
-  const [noteText, setNoteText] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_TEXT_KEY) || ''
-    } catch {
-      return ''
-    }
-  })
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Drawing canvas state
@@ -107,17 +135,36 @@ export function FloatingNotePad({
 
   const historyRef = useRef<string[]>([])
   const historyIdxRef = useRef<number>(-1)
+  const loadedCanvasNoteIdRef = useRef<string | null>(null)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
 
-  // Auto-save text note
+  const activeNote = useMemo(
+    () => (selectedNoteId ? notes.find((n) => n.id === selectedNoteId) ?? null : null),
+    [notes, selectedNoteId],
+  )
+
+  // Keep default target course synced when opening or when folders change
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_TEXT_KEY, noteText)
-    } catch {
-      // Ignore quota
+    if (open) {
+      setMinimized(false)
+      setTab(initialTab)
+      const preferred =
+        folders.some((f) => f.id === activeFolderId) && activeFolderId
+          ? activeFolderId
+          : folders[0]?.id || ''
+      setNewNoteFolderId(preferred)
     }
-  }, [noteText])
+  }, [open, initialTab, activeFolderId, folders])
+
+  // Reset undo/redo history whenever switching to a different note
+  useEffect(() => {
+    historyRef.current = []
+    historyIdxRef.current = -1
+    loadedCanvasNoteIdRef.current = null
+    setCanUndo(false)
+    setCanRedo(false)
+  }, [selectedNoteId])
 
   // Global mouse listeners for dragging & resizing the floating window
   useEffect(() => {
@@ -132,8 +179,8 @@ export function FloatingNotePad({
         const dx = e.clientX - resizeRef.current.startX
         const dy = e.clientY - resizeRef.current.startY
         setSize({
-          width: Math.max(330, Math.min(resizeRef.current.origW + dx, window.innerWidth - 32)),
-          height: Math.max(300, Math.min(resizeRef.current.origH + dy, window.innerHeight - 40)),
+          width: Math.max(340, Math.min(resizeRef.current.origW + dx, window.innerWidth - 32)),
+          height: Math.max(320, Math.min(resizeRef.current.origH + dy, window.innerHeight - 40)),
         })
       }
     }
@@ -154,28 +201,13 @@ export function FloatingNotePad({
     setCanRedo(historyIdxRef.current >= 0 && historyIdxRef.current < historyRef.current.length - 1)
   }
 
-  const pushCanvasSnapshot = () => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const dataUrl = canvas.toDataURL('image/png')
-    const trimmed = historyRef.current.slice(0, historyIdxRef.current + 1)
-    trimmed.push(dataUrl)
-    if (trimmed.length > 30) trimmed.shift()
-    historyRef.current = trimmed
-    historyIdxRef.current = trimmed.length - 1
-    syncHistoryFlags()
-    try {
-      localStorage.setItem(STORAGE_DRAW_KEY, dataUrl)
-    } catch {
-      // Ignore quota
-    }
-  }
-
-  const restoreDataUrlToCanvas = (dataUrl: string) => {
+  const restoreDataUrlToCanvas = (dataUrl?: string) => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    if (!dataUrl) return
     const img = new Image()
     img.onload = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -184,28 +216,67 @@ export function FloatingNotePad({
     img.src = dataUrl
   }
 
-  // Hydrate saved canvas whenever switching to Draw tab
+  // Hydrate canvas with the active note's sketch whenever opening Draw tab or switching notes
   useEffect(() => {
-    if (!open || minimized || tab !== 'draw') return
+    if (!open || minimized || !activeNote || tab !== 'draw') return
     const canvas = canvasRef.current
     if (!canvas) return
-    const saved = localStorage.getItem(STORAGE_DRAW_KEY)
-    if (saved) {
-      restoreDataUrlToCanvas(saved)
-      if (historyRef.current.length === 0) {
-        historyRef.current = [saved]
-        historyIdxRef.current = 0
-        syncHistoryFlags()
-      }
-    } else if (historyRef.current.length === 0) {
+    if (loadedCanvasNoteIdRef.current === activeNote.id && historyRef.current.length > 0) {
+      const currentSnap = historyRef.current[historyIdxRef.current]
+      if (currentSnap) restoreDataUrlToCanvas(currentSnap)
+      return
+    }
+    loadedCanvasNoteIdRef.current = activeNote.id
+    if (activeNote.sketchDataUrl) {
+      restoreDataUrlToCanvas(activeNote.sketchDataUrl)
+      historyRef.current = [activeNote.sketchDataUrl]
+      historyIdxRef.current = 0
+    } else {
+      const ctx = canvas.getContext('2d')
+      ctx?.clearRect(0, 0, canvas.width, canvas.height)
       const blank = canvas.toDataURL('image/png')
       historyRef.current = [blank]
       historyIdxRef.current = 0
-      syncHistoryFlags()
     }
-  }, [open, minimized, tab])
+    syncHistoryFlags()
+  }, [open, minimized, activeNote?.id, tab])
+
+  const folderNameMap = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const f of folders) m.set(f.id, f.name)
+    return m
+  }, [folders])
+
+  const pickerNotes = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase()
+    return [...notes]
+      .filter((n) => {
+        if (pickerFilterCourse !== 'ALL' && n.folderId !== pickerFilterCourse) return false
+        if (!q) return true
+        const fname = (folderNameMap.get(n.folderId) || '').toLowerCase()
+        return (
+          n.title.toLowerCase().includes(q) ||
+          n.content.toLowerCase().includes(q) ||
+          fname.includes(q)
+        )
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }, [notes, pickerFilterCourse, pickerQuery, folderNameMap])
 
   if (!open) return null
+
+  const pushCanvasSnapshot = (clearFlag = false) => {
+    const canvas = canvasRef.current
+    if (!canvas || !activeNote) return
+    const dataUrl = canvas.toDataURL('image/png')
+    const trimmed = historyRef.current.slice(0, historyIdxRef.current + 1)
+    trimmed.push(dataUrl)
+    if (trimmed.length > 30) trimmed.shift()
+    historyRef.current = trimmed
+    historyIdxRef.current = trimmed.length - 1
+    syncHistoryFlags()
+    onUpdateNote(activeNote.id, { sketchDataUrl: clearFlag ? undefined : dataUrl })
+  }
 
   // Minimized pill tucked cleanly at bottom-right
   if (minimized) {
@@ -213,10 +284,10 @@ export function FloatingNotePad({
       <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border border-zinc-700 bg-[#14171f]/95 px-3.5 py-2 text-xs text-zinc-100 shadow-2xl backdrop-blur">
         <button
           onClick={() => setMinimized(false)}
-          className="inline-flex items-center gap-1.5 font-medium hover:text-white"
+          className="inline-flex max-w-[180px] items-center gap-1.5 font-medium hover:text-white"
         >
-          <StickyNote className="h-3.5 w-3.5 text-amber-300" />
-          随手记
+          <StickyNote className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span className="truncate">{activeNote ? activeNote.title : '随手记'}</span>
         </button>
         <button
           onClick={() => setMinimized(false)}
@@ -236,18 +307,34 @@ export function FloatingNotePad({
     )
   }
 
+  const handleCreateFromPicker = () => {
+    const targetFolderId = newNoteFolderId || folders[0]?.id
+    if (!targetFolderId) {
+      onNotify('请先在「学习笔记」中创建一个课程文件夹', 'info')
+      return
+    }
+    const created = onCreateNote(targetFolderId, newNoteTitle.trim() || undefined)
+    setNewNoteTitle('')
+    onSelectNote(created.id)
+    setTab('text')
+  }
+
   // Rich text markdown insertion helper
   const insertFormat = (prefix: string, suffix = '', placeholder = '') => {
+    if (!activeNote) return
     const el = textareaRef.current
     if (!el) {
-      setNoteText((prev) => `${prev}${prefix}${placeholder}${suffix}`)
+      onUpdateNote(activeNote.id, {
+        content: `${activeNote.content}${prefix}${placeholder}${suffix}`,
+      })
       return
     }
     const start = el.selectionStart
     const end = el.selectionEnd
-    const selected = noteText.slice(start, end) || placeholder
-    const next = noteText.slice(0, start) + prefix + selected + suffix + noteText.slice(end)
-    setNoteText(next)
+    const selected = activeNote.content.slice(start, end) || placeholder
+    const next =
+      activeNote.content.slice(0, start) + prefix + selected + suffix + activeNote.content.slice(end)
+    onUpdateNote(activeNote.id, { content: next })
     setTimeout(() => {
       el.focus()
       const cursorStart = start + prefix.length
@@ -391,35 +478,29 @@ export function FloatingNotePad({
       ctx.globalAlpha = 1
       ctx.globalCompositeOperation = 'source-over'
     }
-    pushCanvasSnapshot()
+    pushCanvasSnapshot(false)
   }
 
   const handleUndo = () => {
-    if (historyIdxRef.current <= 0) return
+    if (!activeNote || historyIdxRef.current <= 0) return
     historyIdxRef.current -= 1
     const url = historyRef.current[historyIdxRef.current]
     if (url) {
       restoreDataUrlToCanvas(url)
-      try {
-        localStorage.setItem(STORAGE_DRAW_KEY, url)
-      } catch {
-        // Ignore
-      }
+      onUpdateNote(activeNote.id, {
+        sketchDataUrl: historyIdxRef.current === 0 && !activeNote.sketchDataUrl ? undefined : url,
+      })
     }
     syncHistoryFlags()
   }
 
   const handleRedo = () => {
-    if (historyIdxRef.current >= historyRef.current.length - 1) return
+    if (!activeNote || historyIdxRef.current >= historyRef.current.length - 1) return
     historyIdxRef.current += 1
     const url = historyRef.current[historyIdxRef.current]
     if (url) {
       restoreDataUrlToCanvas(url)
-      try {
-        localStorage.setItem(STORAGE_DRAW_KEY, url)
-      } catch {
-        // Ignore
-      }
+      onUpdateNote(activeNote.id, { sketchDataUrl: url })
     }
     syncHistoryFlags()
   }
@@ -430,13 +511,13 @@ export function FloatingNotePad({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    pushCanvasSnapshot()
+    pushCanvasSnapshot(true)
     onNotify('画板已清空', 'info')
   }
 
   const handleExportSketchPng = async () => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !activeNote) return
     const out = document.createElement('canvas')
     out.width = canvas.width
     out.height = canvas.height
@@ -446,7 +527,7 @@ export function FloatingNotePad({
     octx.fillRect(0, 0, out.width, out.height)
     octx.drawImage(canvas, 0, 0)
     const res = await saveExportFile({
-      fileName: `quickstart-sketch-${Date.now()}.png`,
+      fileName: `${activeNote.title}-sketch.png`,
       content: out.toDataURL('image/png'),
       mimeType: 'image/png',
       isBase64: true,
@@ -456,13 +537,14 @@ export function FloatingNotePad({
   }
 
   const handleExportTextMd = async () => {
+    if (!activeNote) return
     const res = await saveExportFile({
-      fileName: `quickstart-quicknote-${Date.now()}.md`,
-      content: noteText || '',
+      fileName: `${activeNote.title}.md`,
+      content: activeNote.content || `# ${activeNote.title}\n`,
       mimeType: 'text/markdown;charset=utf-8',
       settings,
     })
-    onNotify(res.savedPath ? `随手记已导出至 ${res.savedPath}` : '已导出随手记', 'success')
+    onNotify(res.savedPath ? `笔记已导出至 ${res.savedPath}` : `已导出「${activeNote.title}」`, 'success')
   }
 
   const canvasBgStyle =
@@ -501,41 +583,67 @@ export function FloatingNotePad({
             origY: pos.y,
           }
         }}
-        className="flex cursor-grab items-center justify-between border-b border-zinc-800 bg-[#0d1016] px-3 py-2 select-none active:cursor-grabbing"
+        className="flex cursor-grab items-center justify-between gap-2 border-b border-zinc-800 bg-[#0d1016] px-3 py-2 select-none active:cursor-grabbing"
       >
-        <div className="flex items-center gap-2">
-          <StickyNote className="h-3.5 w-3.5 text-amber-300" />
-          <span className="text-xs font-semibold text-zinc-100">随手记</span>
-
-          <div
-            className="ml-1 flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setTab('text')}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
-                tab === 'text' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Type className="h-3 w-3" />
-              文字
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('draw')}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
-                tab === 'draw' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Pen className="h-3 w-3" />
-              画笔
-            </button>
-          </div>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {activeNote ? (
+            <>
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => onSelectNote(null)}
+                className="rounded p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+                title="切换或新建课程笔记"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+              <input
+                value={activeNote.title}
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => onUpdateNote(activeNote.id, { title: e.target.value })}
+                placeholder="笔记标题..."
+                className="min-w-0 flex-1 truncate rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold text-zinc-100 outline-none focus:border-zinc-700 focus:bg-zinc-950"
+              />
+              <div
+                className="flex shrink-0 rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => setTab('text')}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                    tab === 'text'
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Type className="h-3 w-3" />
+                  文字
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('draw')}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                    tab === 'draw'
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Pen className="h-3 w-3" />
+                  画笔
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <StickyNote className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span className="text-xs font-semibold text-zinc-100">随手记 · 选择或新建笔记</span>
+            </>
+          )}
         </div>
 
         <div
-          className="flex items-center gap-1"
+          className="flex shrink-0 items-center gap-1"
           onMouseDown={(e) => e.stopPropagation()}
         >
           <button
@@ -569,268 +677,438 @@ export function FloatingNotePad({
         </div>
       </div>
 
-      {/* Mode 1: Text Note Editor */}
-      {tab === 'text' ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* Clean Text Formatting Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-1 border-b border-zinc-800/80 bg-[#13161f] px-2.5 py-1.5">
-            <div className="flex flex-wrap items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => insertFormat('## ', '', '标题')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="标题"
-              >
-                <Heading2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => insertFormat('**', '**', '加粗')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="加粗"
-              >
-                <Bold className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => insertFormat('*', '*', '斜体')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="斜体"
-              >
-                <Italic className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => insertFormat('- ', '', '要点')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="无序列表"
-              >
-                <List className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => insertFormat('- [ ] ', '', '待办事项')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="待办复选框"
-              >
-                <CheckSquare className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => insertFormat('> ', '', '引用')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="引用"
-              >
-                <Quote className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => insertFormat('$', '$', 'x')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="行内数学公式"
-              >
-                <Sigma className="h-3.5 w-3.5" />
-              </button>
+      {/* Picker View: Choose to Create New Course Note or Resume an Existing One */}
+      {!activeNote ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Create New Note Section */}
+          <div className="space-y-2.5 border-b border-zinc-800/80 bg-[#13161f] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-zinc-300">新建课程笔记</span>
+              <span className="text-[10px] text-zinc-500">自动归档至所选课程</span>
             </div>
 
-            <div className="flex items-center gap-0.5">
-              {onAppendToCourseNote && activeCourseName && (
-                <button
-                  type="button"
-                  disabled={!noteText.trim()}
-                  onClick={() => {
-                    onAppendToCourseNote(noteText.trim())
-                    onNotify(`已追加到「${activeCourseName}」课程笔记`, 'success')
-                  }}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-35"
-                  title={`追加到当前课程「${activeCourseName}」的课程笔记`}
-                >
-                  <FolderOutput className="h-3 w-3" />
-                  存入课程
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={!noteText.trim()}
-                onClick={handleExportTextMd}
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-35"
-                title="导出 .md"
-              >
-                <Download className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={!noteText.trim()}
-                onClick={() => setNoteText('')}
-                className="rounded p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-35"
-                title="清空内容"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            {folders.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-zinc-800 px-3 py-2 text-[11px] text-zinc-500">
+                暂无课程文件夹，请先在「学习笔记」中新建课程。
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={newNoteFolderId}
+                    onChange={(e) => setNewNoteFolderId(e.target.value)}
+                    className="max-w-[140px] shrink-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-200 outline-none focus:border-zinc-500"
+                    title="选择归属课程"
+                  >
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={newNoteTitle}
+                    onChange={(e) => setNewNoteTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleCreateFromPicker()
+                    }}
+                    placeholder="输入笔记标题（留空自动命名）"
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCreateFromPicker}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    新建
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <textarea
-            ref={textareaRef}
-            value={noteText}
-            onChange={(e) => setNoteText(e.target.value)}
-            placeholder="随手记录想法、公式或待办..."
-            className="flex-1 resize-none bg-transparent p-3.5 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
-          />
+          {/* Resume Existing Course Notes Section */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="space-y-2 border-b border-zinc-800/70 bg-[#0f1218] px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-zinc-300">
+                  继续已有课程笔记 ({pickerNotes.length})
+                </span>
+                <div className="relative w-36">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="搜索笔记..."
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 py-1 pl-6 pr-2 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none focus:border-zinc-600"
+                  />
+                </div>
+              </div>
+
+              {folders.length > 0 && (
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPickerFilterCourse('ALL')}
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                      pickerFilterCourse === 'ALL'
+                        ? 'bg-zinc-800 text-zinc-100'
+                        : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300'
+                    }`}
+                  >
+                    全部 ({notes.length})
+                  </button>
+                  {folders.map((f) => {
+                    const cnt = notes.filter((n) => n.folderId === f.id).length
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setPickerFilterCourse(f.id)}
+                        className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                          pickerFilterCourse === f.id
+                            ? 'bg-zinc-800 text-zinc-100'
+                            : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300'
+                        }`}
+                      >
+                        {f.name} ({cnt})
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
+              {pickerNotes.length === 0 ? (
+                <div className="flex h-36 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-zinc-800 text-center text-xs text-zinc-500">
+                  <NotebookPen className="h-5 w-5 text-zinc-600" />
+                  <span>{notes.length === 0 ? '暂无已有课程笔记，直接在上方新建一篇吧' : '没有匹配的笔记'}</span>
+                </div>
+              ) : (
+                pickerNotes.map((note) => {
+                  const courseName = folderNameMap.get(note.folderId) || '未分类'
+                  const preview = note.content.replace(/[#>*`\-\s]+/g, ' ').trim()
+                  return (
+                    <div
+                      key={note.id}
+                      onClick={() => onSelectNote(note.id)}
+                      className="group flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3 py-2.5 transition hover:border-zinc-700 hover:bg-zinc-900/80"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-zinc-100">
+                            {note.title}
+                          </span>
+                          {note.sketchDataUrl && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                              <Pen className="h-2.5 w-2.5" />
+                              画板
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 truncate text-[11px] text-zinc-500">
+                          {preview || (note.sketchDataUrl ? '包含手写画板草图' : '空白笔记')}
+                        </p>
+                        <div className="mt-1.5 flex items-center gap-2 text-[10px] text-zinc-500">
+                          <span className="inline-flex items-center gap-1 rounded bg-zinc-900 px-1.5 py-0.5 text-zinc-400">
+                            <FolderOpen className="h-2.5 w-2.5" />
+                            {courseName}
+                          </span>
+                          <span className="font-mono">{formatShortTime(note.updatedAt)}</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onDeleteNote(note.id)
+                        }}
+                        className="rounded p-1 text-zinc-600 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
+                        title="删除这篇笔记"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
         </div>
       ) : (
-        /* Mode 2: Freehand Pen & Drawing Pad */
+        /* Unified Editor View (Directly Bound to Selected CourseNote) */
         <div className="flex min-h-0 flex-1 flex-col">
-          {/* Pen, Highlighter, Shapes, Eraser, Color & Width Toolbar */}
-          <div className="space-y-1.5 border-b border-zinc-800/80 bg-[#13161f] px-2.5 py-2">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              {/* Drawing Tools */}
-              <div className="flex items-center gap-0.5">
-                {(
-                  [
-                    ['pen', '钢笔', Pen],
-                    ['highlighter', '荧光笔', Highlighter],
-                    ['line', '直线', Minus],
-                    ['arrow', '箭头', ArrowUpRight],
-                    ['rect', '矩形框', Square],
-                    ['eraser', '橡皮擦', Eraser],
-                  ] as const
-                ).map(([id, title, Icon]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setDrawTool(id)}
-                    className={`rounded p-1.5 transition ${
-                      drawTool === id
-                        ? 'bg-zinc-100 text-zinc-950'
-                        : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-                    }`}
-                    title={title}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </button>
+          {/* Course Belonging + Live Sync Bar */}
+          <div className="flex items-center justify-between gap-2 border-b border-zinc-800/70 bg-[#10131a] px-3 py-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 text-zinc-400">
+              <FolderOpen className="h-3 w-3 text-zinc-500" />
+              <select
+                value={activeNote.folderId}
+                onChange={(e) => {
+                  onUpdateNote(activeNote.id, { folderId: e.target.value })
+                  onNotify(`已移至「${folderNameMap.get(e.target.value) || ''}」`, 'success')
+                }}
+                className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200 outline-none focus:border-zinc-600"
+                title="切换所属课程文件夹"
+              >
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
                 ))}
-              </div>
-
-              {/* Undo / Redo / Grid / Export / Clear */}
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  disabled={!canUndo}
-                  onClick={handleUndo}
-                  className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-30"
-                  title="撤销"
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!canRedo}
-                  onClick={handleRedo}
-                  className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-30"
-                  title="重做"
-                >
-                  <Redo2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setGridBg((g) => (g === 'dots' ? 'grid' : g === 'grid' ? 'none' : 'dots'))
-                  }
-                  className={`rounded p-1.5 transition ${
-                    gridBg !== 'none'
-                      ? 'text-zinc-200 hover:bg-zinc-800'
-                      : 'text-zinc-500 hover:bg-zinc-800'
-                  }`}
-                  title={`底纹：${gridBg === 'dots' ? '点阵' : gridBg === 'grid' ? '方格' : '纯色'}（点击切换）`}
-                >
-                  <Grid className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSketchPng}
-                  className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                  title="导出 PNG"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearCanvas}
-                  className="rounded p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
-                  title="清空画板"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              </select>
             </div>
+            <span className="text-[10px] text-emerald-400/85">已同步至课程笔记</span>
+          </div>
 
-            {/* Color Swatches & Stroke Width */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="flex items-center gap-1.5">
-                {PEN_COLORS.map((c) => (
+          {tab === 'text' ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              {/* Clean Text Formatting Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-1 border-b border-zinc-800/80 bg-[#13161f] px-2.5 py-1.5">
+                <div className="flex flex-wrap items-center gap-0.5">
                   <button
-                    key={c.id}
+                    type="button"
+                    onClick={() => insertFormat('## ', '', '标题')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="标题"
+                  >
+                    <Heading2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormat('**', '**', '加粗')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="加粗"
+                  >
+                    <Bold className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormat('*', '*', '斜体')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="斜体"
+                  >
+                    <Italic className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormat('- ', '', '要点')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="无序列表"
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormat('- [ ] ', '', '待办事项')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="待办复选框"
+                  >
+                    <CheckSquare className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormat('> ', '', '引用')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="引用"
+                  >
+                    <Quote className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormat('$', '$', 'x')}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="行内数学公式"
+                  >
+                    <Sigma className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={handleExportTextMd}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    title="导出 .md"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                  <button
                     type="button"
                     onClick={() => {
-                      setPenColor(c.hex)
-                      if (drawTool === 'eraser') setDrawTool('pen')
+                      const id = activeNote.id
+                      onSelectNote(null)
+                      onDeleteNote(id)
                     }}
-                    style={{ backgroundColor: c.hex }}
-                    className={`h-4 w-4 rounded-full transition ${
-                      penColor === c.hex && drawTool !== 'eraser'
-                        ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#13161f]'
-                        : 'opacity-70 hover:opacity-100'
-                    }`}
-                    title={c.label}
-                  />
-                ))}
+                    className="rounded p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    title="删除这篇笔记"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-1">
-                {STROKE_SIZES.map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setStrokeWidth(sz)}
-                    className={`flex h-5 w-5 items-center justify-center rounded transition ${
-                      strokeWidth === sz
-                        ? 'bg-zinc-700 text-white'
-                        : 'text-zinc-500 hover:bg-zinc-800'
-                    }`}
-                    title={`笔触 ${sz}px`}
-                  >
-                    <span
-                      className="rounded-full bg-current"
-                      style={{
-                        width: Math.min(12, sz + 2),
-                        height: Math.min(12, sz + 2),
-                      }}
-                    />
-                  </button>
-                ))}
+              <textarea
+                ref={textareaRef}
+                value={activeNote.content}
+                onChange={(e) => onUpdateNote(activeNote.id, { content: e.target.value })}
+                placeholder="开始记录笔记、公式或待办（自动实时同步至课程笔记）..."
+                className="flex-1 resize-none bg-transparent p-3.5 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
+              />
+            </div>
+          ) : (
+            /* Mode 2: Freehand Pen & Drawing Pad bound to this note */
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="space-y-1.5 border-b border-zinc-800/80 bg-[#13161f] px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <div className="flex items-center gap-0.5">
+                    {(
+                      [
+                        ['pen', '钢笔', Pen],
+                        ['highlighter', '荧光笔', Highlighter],
+                        ['line', '直线', Minus],
+                        ['arrow', '箭头', ArrowUpRight],
+                        ['rect', '矩形框', Square],
+                        ['eraser', '橡皮擦', Eraser],
+                      ] as const
+                    ).map(([id, title, Icon]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setDrawTool(id)}
+                        className={`rounded p-1.5 transition ${
+                          drawTool === id
+                            ? 'bg-zinc-100 text-zinc-950'
+                            : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                        }`}
+                        title={title}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={!canUndo}
+                      onClick={handleUndo}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-30"
+                      title="撤销"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canRedo}
+                      onClick={handleRedo}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-30"
+                      title="重做"
+                    >
+                      <Redo2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGridBg((g) => (g === 'dots' ? 'grid' : g === 'grid' ? 'none' : 'dots'))
+                      }
+                      className={`rounded p-1.5 transition ${
+                        gridBg !== 'none'
+                          ? 'text-zinc-200 hover:bg-zinc-800'
+                          : 'text-zinc-500 hover:bg-zinc-800'
+                      }`}
+                      title={`底纹：${gridBg === 'dots' ? '点阵' : gridBg === 'grid' ? '方格' : '纯色'}（点击切换）`}
+                    >
+                      <Grid className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportSketchPng}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="导出 PNG"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearCanvas}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                      title="清空画板"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="flex items-center gap-1.5">
+                    {PEN_COLORS.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setPenColor(c.hex)
+                          if (drawTool === 'eraser') setDrawTool('pen')
+                        }}
+                        style={{ backgroundColor: c.hex }}
+                        className={`h-4 w-4 rounded-full transition ${
+                          penColor === c.hex && drawTool !== 'eraser'
+                            ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#13161f]'
+                            : 'opacity-70 hover:opacity-100'
+                        }`}
+                        title={c.label}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    {STROKE_SIZES.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setStrokeWidth(sz)}
+                        className={`flex h-5 w-5 items-center justify-center rounded transition ${
+                          strokeWidth === sz
+                            ? 'bg-zinc-700 text-white'
+                            : 'text-zinc-500 hover:bg-zinc-800'
+                        }`}
+                        title={`笔触 ${sz}px`}
+                      >
+                        <span
+                          className="rounded-full bg-current"
+                          style={{
+                            width: Math.min(12, sz + 2),
+                            height: Math.min(12, sz + 2),
+                          }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={canvasBgStyle}
+                className="relative min-h-0 flex-1 overflow-hidden bg-[#0c0e13]"
+              >
+                <canvas
+                  ref={canvasRef}
+                  width={CANVAS_W}
+                  height={CANVAS_H}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerUp}
+                  onPointerCancel={handleCanvasPointerUp}
+                  className={`h-full w-full touch-none ${
+                    drawTool === 'eraser' ? 'cursor-cell' : 'cursor-crosshair'
+                  }`}
+                />
               </div>
             </div>
-          </div>
-
-          {/* Interactive Drawing Surface */}
-          <div
-            style={canvasBgStyle}
-            className="relative min-h-0 flex-1 overflow-hidden bg-[#0c0e13]"
-          >
-            <canvas
-              ref={canvasRef}
-              width={CANVAS_W}
-              height={CANVAS_H}
-              onPointerDown={handleCanvasPointerDown}
-              onPointerMove={handleCanvasPointerMove}
-              onPointerUp={handleCanvasPointerUp}
-              onPointerCancel={handleCanvasPointerUp}
-              className={`h-full w-full touch-none ${
-                drawTool === 'eraser' ? 'cursor-cell' : 'cursor-crosshair'
-              }`}
-            />
-          </div>
+          )}
         </div>
       )}
 

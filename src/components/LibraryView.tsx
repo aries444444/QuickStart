@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Bold,
   BookOpen,
   Check,
+  CheckSquare,
   ChevronRight,
   Download,
   Edit2,
@@ -16,14 +18,21 @@ import {
   FolderPlus,
   FolderTree,
   FolderUp,
+  Heading2,
   Highlighter,
   Image as ImageIcon,
+  Italic,
   List,
   Loader2,
   NotebookPen,
+  Pen,
+  Plus,
   Presentation,
+  Quote,
   Search,
+  Sigma,
   Sparkles,
+  StickyNote,
   Trash2,
   X,
 } from 'lucide-react'
@@ -37,6 +46,7 @@ import { HIGHLIGHT_COLORS } from '../lib/storage'
 import type {
   AppSettings,
   CourseFolder,
+  CourseNote,
   DocumentAnnotation,
   DocumentItem,
   DocumentKind,
@@ -46,6 +56,7 @@ interface LibraryViewProps {
   folders: CourseFolder[]
   activeFolderId: string
   documents: DocumentItem[]
+  notes: CourseNote[]
   openTabIds: Set<string>
   annotationsMap: Record<string, DocumentAnnotation[]>
   settings: AppSettings
@@ -65,6 +76,14 @@ interface LibraryViewProps {
     files: FileList | File[],
     options?: { baseSubPath?: string; stripRootFolder?: boolean },
   ) => void
+  onCreateNote: (folderId: string, title?: string, initialContent?: string) => CourseNote
+  onUpdateNote: (
+    noteId: string,
+    patch: Partial<Pick<CourseNote, 'title' | 'content' | 'sketchDataUrl' | 'folderId'>>,
+  ) => void
+  onMoveNotes: (noteIds: string[], targetFolderId: string) => void
+  onDeleteNotes: (noteIds: string[]) => void
+  onOpenNoteInFloatingPad: (noteId: string, initialTab?: 'text' | 'draw') => void
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void
 }
 
@@ -98,10 +117,21 @@ function joinPath(base: string, child: string): string {
   return `${b}/${c}`
 }
 
+function formatShortTime(iso: string): string {
+  try {
+    const d = new Date(iso)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  } catch {
+    return ''
+  }
+}
+
 export function LibraryView({
   folders,
   activeFolderId,
   documents,
+  notes,
   openTabIds,
   annotationsMap,
   settings,
@@ -117,6 +147,11 @@ export function LibraryView({
   onMoveDocs,
   onDeleteDocs,
   onImportFiles,
+  onCreateNote,
+  onUpdateNote,
+  onMoveNotes,
+  onDeleteNotes,
+  onOpenNoteInFloatingPad,
   onNotify,
 }: LibraryViewProps) {
   const [subTab, setSubTab] = useState<'files' | 'note'>('files')
@@ -126,6 +161,16 @@ export function LibraryView({
   const [kindFilter, setKindFilter] = useState<string>('ALL')
   const [sortBy, setSortBy] = useState<'name' | 'annotations' | 'size'>('name')
   const [isDragging, setIsDragging] = useState(false)
+
+  // Course notes management state
+  const [noteQuery, setNoteQuery] = useState('')
+  const [noteSortBy, setNoteSortBy] = useState<'updated' | 'title' | 'created'>('updated')
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set())
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null)
+  const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null)
+  const [renamingNoteTitle, setRenamingNoteTitle] = useState('')
+  const [movingNoteId, setMovingNoteId] = useState<string | null>(null)
+  const noteTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Subfolder inline creation / rename
   const [creatingSubfolder, setCreatingSubfolder] = useState(false)
@@ -153,6 +198,73 @@ export function LibraryView({
     () => (activeFolder ? documents.filter((d) => d.folderId === activeFolder.id) : []),
     [activeFolder, documents],
   )
+  const folderNotes = useMemo(
+    () => (activeFolder ? notes.filter((n) => n.folderId === activeFolder.id) : []),
+    [activeFolder, notes],
+  )
+  const filteredNotes = useMemo(() => {
+    const q = noteQuery.trim().toLowerCase()
+    return folderNotes
+      .filter((n) => {
+        if (!q) return true
+        return n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)
+      })
+      .sort((a, b) => {
+        if (noteSortBy === 'title') return a.title.localeCompare(b.title, 'zh-CN')
+        if (noteSortBy === 'created') return b.createdAt.localeCompare(a.createdAt)
+        return b.updatedAt.localeCompare(a.updatedAt)
+      })
+  }, [folderNotes, noteQuery, noteSortBy])
+
+  const activeNote = useMemo(
+    () => folderNotes.find((n) => n.id === activeNoteId) ?? null,
+    [activeNoteId, folderNotes],
+  )
+
+  const allFilteredNotesSelected =
+    filteredNotes.length > 0 && filteredNotes.every((n) => selectedNoteIds.has(n.id))
+
+  const toggleSelectAllNotes = () => {
+    if (allFilteredNotesSelected) setSelectedNoteIds(new Set())
+    else setSelectedNoteIds(new Set(filteredNotes.map((n) => n.id)))
+  }
+
+  const toggleSelectOneNote = (noteId: string) => {
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(noteId)) next.delete(noteId)
+      else next.add(noteId)
+      return next
+    })
+  }
+
+  const commitNoteRename = (noteId: string) => {
+    const trimmed = renamingNoteTitle.trim()
+    if (trimmed) onUpdateNote(noteId, { title: trimmed })
+    setRenamingNoteId(null)
+  }
+
+  const insertNoteFormat = (prefix: string, suffix = '', placeholder = '') => {
+    if (!activeNote) return
+    const el = noteTextareaRef.current
+    if (!el) {
+      onUpdateNote(activeNote.id, {
+        content: `${activeNote.content}${prefix}${placeholder}${suffix}`,
+      })
+      return
+    }
+    const start = el.selectionStart
+    const end = el.selectionEnd
+    const selected = activeNote.content.slice(start, end) || placeholder
+    const next =
+      activeNote.content.slice(0, start) + prefix + selected + suffix + activeNote.content.slice(end)
+    onUpdateNote(activeNote.id, { content: next })
+    setTimeout(() => {
+      el.focus()
+      const cursorStart = start + prefix.length
+      el.setSelectionRange(cursorStart, cursorStart + selected.length)
+    }, 0)
+  }
 
   // Compute all known subfolder paths inside the active course (from both docs and explicit subfolders)
   const allSubfolderPaths = useMemo(() => {
@@ -295,8 +407,8 @@ export function LibraryView({
     setEditingDocId(null)
   }
 
-  const compileCourseAnnotationsIntoNote = () => {
-    if (!activeFolder) return
+  const buildCourseAnnotationsMarkdown = (): string | null => {
+    if (!activeFolder) return null
     const sections: string[] = []
     for (const doc of folderDocs) {
       const anns = annotationsMap[doc.id] ?? []
@@ -310,26 +422,39 @@ export function LibraryView({
       }
       sections.push('')
     }
-
-    if (sections.length === 0) return
-    const header = `# ${activeFolder.name} — 注释汇总\n\n`
-    const existing = (activeFolder.note || '').trim()
-    const appended = existing
-      ? `${existing}\n\n---\n\n${header}${sections.join('\n')}`
-      : `${header}${sections.join('\n')}`
-    onUpdateFolder(activeFolder.id, { note: appended })
+    if (sections.length === 0) return null
+    return `# ${activeFolder.name} — 注释汇总\n\n${sections.join('\n')}`
   }
 
-  const exportCourseNote = async () => {
+  const compileAnnotationsAsNewNote = () => {
     if (!activeFolder) return
-    const content = activeFolder.note || `# ${activeFolder.name}\n`
+    const md = buildCourseAnnotationsMarkdown()
+    if (!md) return
+    const dateTag = new Date().toISOString().slice(5, 10)
+    const created = onCreateNote(activeFolder.id, `${activeFolder.name} 注释汇总 (${dateTag})`, md)
+    setActiveNoteId(created.id)
+    onNotify('已汇总本课注释为新笔记', 'success')
+  }
+
+  const appendAnnotationsToActiveNote = () => {
+    if (!activeNote) return
+    const md = buildCourseAnnotationsMarkdown()
+    if (!md) return
+    const existing = activeNote.content.trim()
+    const next = existing ? `${existing}\n\n---\n\n${md}` : md
+    onUpdateNote(activeNote.id, { content: next })
+    onNotify('已将本课注释追加到当前笔记', 'success')
+  }
+
+  const exportSingleNote = async (note: CourseNote) => {
+    const content = note.content || `# ${note.title}\n`
     const res = await saveExportFile({
-      fileName: `${activeFolder.name}-notes.md`,
+      fileName: `${note.title}.md`,
       content,
       mimeType: 'text/markdown;charset=utf-8',
       settings,
     })
-    onNotify(res.savedPath ? `已导出至 ${res.savedPath}` : '已导出课程笔记', 'success')
+    onNotify(res.savedPath ? `已导出至 ${res.savedPath}` : `已导出「${note.title}」`, 'success')
   }
 
   const courseTotalAnnotations = folderDocs.reduce(
@@ -367,6 +492,8 @@ export function LibraryView({
                     setCurrentSubPath('')
                     setKindFilter('ALL')
                     setSelectedIds(new Set())
+                    setSelectedNoteIds(new Set())
+                    setActiveNoteId(null)
                     setEditingFolder(false)
                     setCreatingSubfolder(false)
                   }}
@@ -408,7 +535,7 @@ export function LibraryView({
         </div>
 
         <div className="border-t border-zinc-800/80 px-3.5 py-2.5 text-[11px] text-zinc-500">
-          {folders.length} 个课程 · {documents.length} 份文件
+          {folders.length} 个课程 · {documents.length} 文件 · {notes.length} 笔记
         </div>
       </aside>
 
@@ -589,7 +716,7 @@ export function LibraryView({
                     }`}
                   >
                     <NotebookPen className="h-3.5 w-3.5" />
-                    课程笔记
+                    课程笔记 ({folderNotes.length})
                   </button>
                 </div>
 
@@ -1137,36 +1264,499 @@ export function LibraryView({
                   )}
                 </div>
               </>
-            ) : (
-              /* Course-Level Editable Notes */
+            ) : activeNote ? (
+              /* Full-Page Editor for Selected Course Note */
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/70 bg-[#0e1015] px-6 py-2.5 text-xs">
-                  <span className="text-zinc-400">{activeFolder.name} · 课程笔记</span>
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0e1015] px-6 py-2.5 text-xs">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <button
+                      type="button"
+                      onClick={() => setActiveNoteId(null)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      笔记列表
+                    </button>
+                    <input
+                      value={activeNote.title}
+                      onChange={(e) => onUpdateNote(activeNote.id, { title: e.target.value })}
+                      placeholder="输入笔记标题..."
+                      className="min-w-[160px] flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-zinc-100 outline-none focus:border-zinc-700 focus:bg-zinc-950"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenNoteInFloatingPad(activeNote.id, 'text')}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-400/20"
+                      title="在随手记浮窗中打开这篇笔记，边看文档边继续写或画"
+                    >
+                      <StickyNote className="h-3.5 w-3.5" />
+                      浮窗继续
+                    </button>
+                    <button
+                      type="button"
                       disabled={courseTotalAnnotations === 0}
-                      onClick={compileCourseAnnotationsIntoNote}
+                      onClick={appendAnnotationsToActiveNote}
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                      汇总注释 ({courseTotalAnnotations})
+                      追加本课注释 ({courseTotalAnnotations})
                     </button>
                     <button
-                      onClick={exportCourseNote}
+                      type="button"
+                      onClick={() => exportSingleNote(activeNote)}
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 hover:text-white"
                     >
                       <Download className="h-3.5 w-3.5" />
                       导出 .md
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteNotes([activeNote.id])
+                        setActiveNoteId(null)
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
+                      title="删除此笔记"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-                <textarea
-                  value={activeFolder.note || ''}
-                  onChange={(e) => onUpdateFolder(activeFolder.id, { note: e.target.value })}
-                  placeholder="开始记录课程笔记..."
-                  className="flex-1 resize-none bg-[#0c0e12] px-8 py-6 font-sans text-sm leading-7 text-zinc-200 placeholder-zinc-600 outline-none"
-                />
+
+                {/* Markdown Formatting Toolbar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/60 bg-[#11141b] px-6 py-1.5">
+                  <div className="flex flex-wrap items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('## ', '', '标题')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="标题"
+                    >
+                      <Heading2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('**', '**', '加粗')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="加粗"
+                    >
+                      <Bold className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('*', '*', '斜体')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="斜体"
+                    >
+                      <Italic className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('- ', '', '要点')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="无序列表"
+                    >
+                      <List className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('- [ ] ', '', '待办事项')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="待办复选框"
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('> ', '', '引用')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="引用"
+                    >
+                      <Quote className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertNoteFormat('$', '$', 'x')}
+                      className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                      title="行内公式"
+                    >
+                      <Sigma className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                    <button
+                      type="button"
+                      onClick={() => onOpenNoteInFloatingPad(activeNote.id, 'draw')}
+                      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    >
+                      <Pen className="h-3 w-3" />
+                      {activeNote.sketchDataUrl ? '编辑关联画板' : '添加画板草图'}
+                    </button>
+                    <span>
+                      {activeNote.content.trim().length} 字 · 更新于{' '}
+                      {formatShortTime(activeNote.updatedAt)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Split Text + Optional Sketch Preview */}
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <textarea
+                    ref={noteTextareaRef}
+                    value={activeNote.content}
+                    onChange={(e) => onUpdateNote(activeNote.id, { content: e.target.value })}
+                    placeholder="开始记录课程笔记..."
+                    className="flex-1 resize-none bg-[#0c0e12] px-8 py-6 font-sans text-sm leading-7 text-zinc-200 placeholder-zinc-600 outline-none"
+                  />
+                  {activeNote.sketchDataUrl && (
+                    <aside className="flex w-72 shrink-0 flex-col border-l border-zinc-800/80 bg-[#0f1218] p-4">
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="font-medium text-zinc-300">关联手写画板</span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenNoteInFloatingPad(activeNote.id, 'draw')}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-zinc-800"
+                        >
+                          在浮窗中绘制
+                        </button>
+                      </div>
+                      <div
+                        onClick={() => onOpenNoteInFloatingPad(activeNote.id, 'draw')}
+                        className="cursor-pointer overflow-hidden rounded-lg border border-zinc-800 bg-[#0c0e12] p-2 transition hover:border-zinc-600"
+                        title="点击在浮窗画板中继续绘制"
+                      >
+                        <img
+                          src={activeNote.sketchDataUrl}
+                          alt="关联画板"
+                          className="w-full rounded object-contain"
+                        />
+                      </div>
+                    </aside>
+                  )}
+                </div>
               </div>
+            ) : (
+              /* Multi-Note Management View (mirrors Course Documents Management) */
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/70 bg-[#0e1015] px-6 py-2.5">
+                  {selectedNoteIds.size > 0 ? (
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-zinc-200">
+                        已选中 {selectedNoteIds.size} 篇笔记
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {folders.length > 1 && (
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              if (!e.target.value) return
+                              onMoveNotes(Array.from(selectedNoteIds), e.target.value)
+                              setSelectedNoteIds(new Set())
+                              e.target.value = ''
+                            }}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 outline-none"
+                          >
+                            <option value="" disabled>
+                              移动到其他课程...
+                            </option>
+                            {folders
+                              .filter((f) => f.id !== activeFolder.id)
+                              .map((f) => (
+                                <option key={f.id} value={f.id}>
+                                  → {f.name}
+                                </option>
+                              ))}
+                          </select>
+                        )}
+                        <button
+                          onClick={() => {
+                            onDeleteNotes(Array.from(selectedNoteIds))
+                            setSelectedNoteIds(new Set())
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          批量删除
+                        </button>
+                        <button
+                          onClick={() => setSelectedNoteIds(new Set())}
+                          className="rounded-lg px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200"
+                        >
+                          取消选择
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative max-w-xs flex-1">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                        <input
+                          value={noteQuery}
+                          onChange={(e) => setNoteQuery(e.target.value)}
+                          placeholder={`搜索 ${activeFolder.name} 的笔记...`}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={noteSortBy}
+                          onChange={(e) =>
+                            setNoteSortBy(e.target.value as 'updated' | 'title' | 'created')
+                          }
+                          className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-400 outline-none"
+                        >
+                          <option value="updated">按最近更新</option>
+                          <option value="title">按标题</option>
+                          <option value="created">按创建时间</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          disabled={courseTotalAnnotations === 0}
+                          onClick={compileAnnotationsAsNewNote}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                          汇总注释 ({courseTotalAnnotations})
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const created = onCreateNote(activeFolder.id)
+                            setActiveNoteId(created.id)
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          新建笔记
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Notes Table */}
+                <div className="flex-1 overflow-y-auto px-6 py-4">
+                  {filteredNotes.length === 0 ? (
+                    <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40 p-8 text-center">
+                      <NotebookPen className="h-7 w-7 text-zinc-600" />
+                      <p className="text-xs text-zinc-400">
+                        {folderNotes.length === 0
+                          ? `「${activeFolder.name}」还没有课程笔记`
+                          : '无匹配笔记'}
+                      </p>
+                      {folderNotes.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const created = onCreateNote(activeFolder.id)
+                            setActiveNoteId(created.id)
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          新建第一篇笔记
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/60">
+                      <div className="grid grid-cols-12 items-center border-b border-zinc-800/80 bg-zinc-900/50 px-4 py-2 text-[11px] font-medium text-zinc-500">
+                        <div className="col-span-6 flex items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={allFilteredNotesSelected}
+                            onChange={toggleSelectAllNotes}
+                            className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950"
+                            title="全选当前笔记"
+                          />
+                          <span>笔记标题</span>
+                        </div>
+                        <div className="col-span-2">内容</div>
+                        <div className="col-span-2">更新时间</div>
+                        <div className="col-span-2 text-right">操作</div>
+                      </div>
+
+                      <div className="divide-y divide-zinc-800/60">
+                        {filteredNotes.map((note) => {
+                          const isChecked = selectedNoteIds.has(note.id)
+                          const isRenaming = renamingNoteId === note.id
+                          const isMoving = movingNoteId === note.id
+                          const preview = note.content.replace(/[#>*`\-\s]+/g, ' ').trim()
+
+                          return (
+                            <div
+                              key={note.id}
+                              onClick={() => {
+                                if (!isRenaming && !isMoving) setActiveNoteId(note.id)
+                              }}
+                              className={`grid cursor-pointer grid-cols-12 items-center px-4 py-2.5 text-xs transition ${
+                                isChecked ? 'bg-zinc-900/90' : 'hover:bg-zinc-900/65'
+                              }`}
+                            >
+                              <div className="col-span-6 flex min-w-0 items-center gap-3 pr-3">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => toggleSelectOneNote(note.id)}
+                                  className="h-3.5 w-3.5 shrink-0 rounded border-zinc-700 bg-zinc-950"
+                                />
+                                <NotebookPen className="h-4 w-4 shrink-0 text-amber-300/85" />
+                                {isRenaming ? (
+                                  <div
+                                    className="flex min-w-0 flex-1 items-center gap-1"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      autoFocus
+                                      value={renamingNoteTitle}
+                                      onChange={(e) => setRenamingNoteTitle(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') commitNoteRename(note.id)
+                                        if (e.key === 'Escape') setRenamingNoteId(null)
+                                      }}
+                                      className="min-w-0 flex-1 rounded border border-zinc-600 bg-zinc-950 px-2 py-0.5 text-xs text-white outline-none"
+                                    />
+                                    <button
+                                      onClick={() => commitNoteRename(note.id)}
+                                      className="rounded p-1 text-emerald-400 hover:bg-zinc-800"
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => setRenamingNoteId(null)}
+                                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="truncate font-medium text-zinc-100">
+                                        {note.title}
+                                      </span>
+                                      {note.sketchDataUrl && (
+                                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                          <Pen className="h-2.5 w-2.5" />
+                                          画板
+                                        </span>
+                                      )}
+                                    </div>
+                                    {preview && (
+                                      <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                                        {preview}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="col-span-2 text-[11px] text-zinc-400">
+                                {note.content.trim().length > 0
+                                  ? `${note.content.trim().length} 字`
+                                  : note.sketchDataUrl
+                                    ? '手写草图'
+                                    : '空白笔记'}
+                              </div>
+
+                              <div className="col-span-2 font-mono text-[11px] text-zinc-500">
+                                {formatShortTime(note.updatedAt)}
+                              </div>
+
+                              <div
+                                className="col-span-2 flex items-center justify-end gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {isMoving ? (
+                                  <select
+                                    autoFocus
+                                    defaultValue=""
+                                    onBlur={() => setMovingNoteId(null)}
+                                    onChange={(e) => {
+                                      if (e.target.value) {
+                                        onMoveNotes([note.id], e.target.value)
+                                      }
+                                      setMovingNoteId(null)
+                                    }}
+                                    className="rounded border border-zinc-600 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-100 outline-none"
+                                  >
+                                    <option value="" disabled>
+                                      移至课程...
+                                    </option>
+                                    {folders
+                                      .filter((f) => f.id !== activeFolder.id)
+                                      .map((f) => (
+                                        <option key={f.id} value={f.id}>
+                                          → {f.name}
+                                        </option>
+                                      ))}
+                                  </select>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenNoteInFloatingPad(note.id, 'text')}
+                                      className="rounded p-1 text-amber-300/80 transition hover:bg-amber-400/15 hover:text-amber-200"
+                                      title="在随手记浮窗中继续编辑"
+                                    >
+                                      <StickyNote className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRenamingNoteId(note.id)
+                                        setRenamingNoteTitle(note.title)
+                                      }}
+                                      className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
+                                      title="重命名"
+                                    >
+                                      <Edit2 className="h-3.5 w-3.5" />
+                                    </button>
+                                    {folders.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setMovingNoteId(note.id)}
+                                        className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
+                                        title="移动到其他课程"
+                                      >
+                                        <FolderInput className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => exportSingleNote(note)}
+                                      className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
+                                      title="导出 .md"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteNotes([note.id])}
+                                      className="rounded p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                                      title="删除"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </>
         ) : (
@@ -1198,8 +1788,9 @@ export function LibraryView({
             </h3>
             <p className="mt-2 text-xs leading-relaxed text-zinc-400">
               将移除该课程内的{' '}
-              {documents.filter((d) => d.folderId === confirmDeleteFolder.id).length}{' '}
-              条文件记录与笔记（不影响硬盘源文件）。
+              {documents.filter((d) => d.folderId === confirmDeleteFolder.id).length} 条文件记录与{' '}
+              {notes.filter((n) => n.folderId === confirmDeleteFolder.id).length}{' '}
+              篇课程笔记（不影响硬盘源文件）。
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button

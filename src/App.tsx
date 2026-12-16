@@ -36,10 +36,12 @@ import {
 } from './lib/localDb'
 import {
   loadAnnotationsMap,
+  loadCourseNotes,
   loadDocOverrides,
   loadFolders,
   loadSettings,
   saveAnnotationsMap,
+  saveCourseNotes,
   saveDocOverrides,
   saveFolders,
   saveSettings,
@@ -51,6 +53,7 @@ import type {
   AppSettings,
   BackendHealth,
   CourseFolder,
+  CourseNote,
   DocumentAnnotation,
   DocumentItem,
   DocumentKind,
@@ -99,18 +102,36 @@ export function App() {
   const [activeView, setActiveView] = useState<ActiveView>({ type: 'dashboard' })
   const [createCourseOpen, setCreateCourseOpen] = useState(false)
   const [floatingPadOpen, setFloatingPadOpen] = useState(false)
+  const [floatingNoteId, setFloatingNoteId] = useState<string | null>(null)
+  const [floatingPadTab, setFloatingPadTab] = useState<'text' | 'draw'>('text')
+
+  const toggleFloatingPad = useCallback(() => {
+    setFloatingPadOpen((prev) => {
+      if (!prev) {
+        setFloatingNoteId(null)
+        setFloatingPadTab('text')
+      }
+      return !prev
+    })
+  }, [])
+
+  const openNoteInFloatingPad = useCallback((noteId: string, tab: 'text' | 'draw' = 'text') => {
+    setFloatingNoteId(noteId)
+    setFloatingPadTab(tab)
+    setFloatingPadOpen(true)
+  }, [])
 
   // Global Alt+N hotkey to toggle Floating Quick-Note Pad
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
-        setFloatingPadOpen((v) => !v)
+        toggleFloatingPad()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [toggleFloatingPad])
 
   const [folders, setFolders] = useState<CourseFolder[]>(() => {
     const saved = loadFolders()
@@ -120,6 +141,11 @@ export function App() {
     const saved = loadFolders()
     if (saved && saved.length > 0) return saved[0].id
     return saved === null ? DEFAULT_COURSE_FOLDER.id : ''
+  })
+  const [courseNotes, setCourseNotes] = useState<CourseNote[]>(() => {
+    const saved = loadFolders()
+    const initFolders = saved !== null ? saved : [DEFAULT_COURSE_FOLDER]
+    return loadCourseNotes(initFolders)
   })
 
   const [docOverrides, setDocOverrides] = useState<Record<string, DocOverride>>(() =>
@@ -518,6 +544,11 @@ export function App() {
 
     setFolders(remaining)
     saveFolders(remaining)
+    setCourseNotes((prev) => {
+      const next = prev.filter((n) => n.folderId !== folderId)
+      saveCourseNotes(next)
+      return next
+    })
     if (activeFolderId === folderId) {
       setActiveFolderId(remaining[0]?.id ?? '')
     }
@@ -606,19 +637,82 @@ export function App() {
     else if (moduleId === 'settings') setActiveView({ type: 'settings' })
   }
 
+  const handleCreateNote = useCallback(
+    (folderId: string, title?: string, initialContent = ''): CourseNote => {
+      const now = new Date().toISOString()
+      const existingCount = courseNotes.filter((n) => n.folderId === folderId).length
+      const folderName = folders.find((f) => f.id === folderId)?.name
+      const defaultTitle = folderName
+        ? `${folderName} 笔记 ${existingCount + 1}`
+        : `未命名笔记 ${existingCount + 1}`
+      const note: CourseNote = {
+        id: `note-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+        folderId,
+        title: title?.trim() || defaultTitle,
+        content: initialContent,
+        createdAt: now,
+        updatedAt: now,
+      }
+      setCourseNotes((prev) => {
+        const next = [note, ...prev]
+        saveCourseNotes(next)
+        return next
+      })
+      return note
+    },
+    [courseNotes, folders],
+  )
+
+  const handleUpdateNote = useCallback(
+    (
+      noteId: string,
+      patch: Partial<Pick<CourseNote, 'title' | 'content' | 'sketchDataUrl' | 'folderId'>>,
+    ) => {
+      const now = new Date().toISOString()
+      setCourseNotes((prev) => {
+        const next = prev.map((n) => (n.id === noteId ? { ...n, ...patch, updatedAt: now } : n))
+        saveCourseNotes(next)
+        return next
+      })
+    },
+    [],
+  )
+
+  const handleMoveNotes = useCallback(
+    (noteIds: string[], targetFolderId: string) => {
+      const idSet = new Set(noteIds)
+      const now = new Date().toISOString()
+      setCourseNotes((prev) => {
+        const next = prev.map((n) =>
+          idSet.has(n.id) ? { ...n, folderId: targetFolderId, updatedAt: now } : n,
+        )
+        saveCourseNotes(next)
+        return next
+      })
+      const targetName = folders.find((f) => f.id === targetFolderId)?.name ?? '目标课程'
+      notify(`已移动 ${noteIds.length} 篇笔记至「${targetName}」`, 'success')
+    },
+    [folders, notify],
+  )
+
+  const handleDeleteNotes = useCallback(
+    (noteIds: string[]) => {
+      const idSet = new Set(noteIds)
+      setCourseNotes((prev) => {
+        const next = prev.filter((n) => !idSet.has(n.id))
+        saveCourseNotes(next)
+        return next
+      })
+      setFloatingNoteId((curr) => (curr && idSet.has(curr) ? null : curr))
+      notify(`已删除 ${noteIds.length} 篇笔记`, 'info')
+    },
+    [notify],
+  )
+
   const getFolderName = (folderId: string) =>
     folders.find((f) => f.id === folderId)?.name ?? '学习笔记'
 
   void docOverrides
-
-  const activeCourseForPad = folders.find((f) => f.id === activeFolderId) ?? folders[0] ?? null
-
-  const handleAppendQuickNoteToCourse = (markdown: string) => {
-    if (!activeCourseForPad) return
-    const existing = (activeCourseForPad.note || '').trim()
-    const nextNote = existing ? `${existing}\n\n${markdown}` : markdown
-    handleUpdateFolder(activeCourseForPad.id, { note: nextNote })
-  }
 
   // Render Dashboard when on 'dashboard'
   if (activeView.type === 'dashboard') {
@@ -627,10 +721,11 @@ export function App() {
         <DashboardView
           folders={folders}
           documents={documents}
+          notes={courseNotes}
           annotationsMap={annotationsMap}
           backendHealth={backendHealth}
           floatingPadOpen={floatingPadOpen}
-          onToggleFloatingPad={() => setFloatingPadOpen((v) => !v)}
+          onToggleFloatingPad={toggleFloatingPad}
           onEnterModule={handleEnterModule}
           onOpenFolderDirect={(folderId) => {
             setActiveFolderId(folderId)
@@ -640,9 +735,16 @@ export function App() {
         <FloatingNotePad
           open={floatingPadOpen}
           settings={settings}
+          folders={folders}
+          activeFolderId={activeFolderId}
+          notes={courseNotes}
+          selectedNoteId={floatingNoteId}
+          initialTab={floatingPadTab}
+          onSelectNote={setFloatingNoteId}
+          onCreateNote={handleCreateNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={(id) => handleDeleteNotes([id])}
           onClose={() => setFloatingPadOpen(false)}
-          activeCourseName={activeCourseForPad?.name}
-          onAppendToCourseNote={activeCourseForPad ? handleAppendQuickNoteToCourse : undefined}
           onNotify={notify}
         />
       </>
@@ -751,7 +853,7 @@ export function App() {
         {/* Right Parallel Core Modules: QuickNote | Manual | Settings */}
         <div className="mb-1.5 ml-2 flex shrink-0 items-center gap-1.5">
           <button
-            onClick={() => setFloatingPadOpen((v) => !v)}
+            onClick={toggleFloatingPad}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
               floatingPadOpen
                 ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
@@ -801,6 +903,7 @@ export function App() {
             folders={folders}
             activeFolderId={activeFolderId}
             documents={documents}
+            notes={courseNotes}
             openTabIds={openTabIds}
             annotationsMap={annotationsMap}
             settings={settings}
@@ -816,6 +919,11 @@ export function App() {
             onMoveDocs={handleMoveDocs}
             onDeleteDocs={handleDeleteDocs}
             onImportFiles={handleImportFiles}
+            onCreateNote={handleCreateNote}
+            onUpdateNote={handleUpdateNote}
+            onMoveNotes={handleMoveNotes}
+            onDeleteNotes={handleDeleteNotes}
+            onOpenNoteInFloatingPad={openNoteInFloatingPad}
             onNotify={notify}
           />
         )}
@@ -872,9 +980,16 @@ export function App() {
       <FloatingNotePad
         open={floatingPadOpen}
         settings={settings}
+        folders={folders}
+        activeFolderId={activeFolderId}
+        notes={courseNotes}
+        selectedNoteId={floatingNoteId}
+        initialTab={floatingPadTab}
+        onSelectNote={setFloatingNoteId}
+        onCreateNote={handleCreateNote}
+        onUpdateNote={handleUpdateNote}
+        onDeleteNote={(id) => handleDeleteNotes([id])}
         onClose={() => setFloatingPadOpen(false)}
-        activeCourseName={activeCourseForPad?.name}
-        onAppendToCourseNote={activeCourseForPad ? handleAppendQuickNoteToCourse : undefined}
         onNotify={notify}
       />
 

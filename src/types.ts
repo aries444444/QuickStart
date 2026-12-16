@@ -37,11 +37,23 @@ export interface CourseFolder {
   id: string
   name: string
   description?: string
+  /** @deprecated Migrated into CourseNote[] */
   note?: string
   /** Explicitly created or imported empty subfolder paths (POSIX-style, e.g. "Lectures/Week1") */
   subfolders?: string[]
   createdAt: string
   updatedAt?: string
+}
+
+export interface CourseNote {
+  id: string
+  folderId: string
+  title: string
+  content: string
+  /** Optional PNG data URL from the pen sketchpad associated with this note */
+  sketchDataUrl?: string
+  createdAt: string
+  updatedAt: string
 }
 
 export interface DocumentItem {

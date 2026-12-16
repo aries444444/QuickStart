@@ -1,11 +1,21 @@
-import type { AppSettings, CourseFolder, DocumentAnnotation, HighlightColor } from '../types'
+import type {
+  AppSettings,
+  CourseFolder,
+  CourseNote,
+  DocumentAnnotation,
+  HighlightColor,
+} from '../types'
 
 const KEYS = {
   settings: 'quickstart:settings:v3',
   annotations: 'quickstart:annotations:v1',
   folders: 'quickstart:folders:v1',
   docOverrides: 'quickstart:doc-overrides:v1',
+  courseNotes: 'quickstart:course-notes:v1',
 }
+
+const LEGACY_FLOATING_TEXT_KEY = 'quickstart:floating-note:text:v1'
+const LEGACY_FLOATING_DRAW_KEY = 'quickstart:floating-note:canvas:v1'
 
 export interface DocOverride {
   title?: string
@@ -134,6 +144,60 @@ export function loadDocOverrides(): Record<string, DocOverride> {
 
 export function saveDocOverrides(overrides: Record<string, DocOverride>): void {
   saveJson(KEYS.docOverrides, overrides)
+}
+
+export function loadCourseNotes(folders: CourseFolder[]): CourseNote[] {
+  try {
+    const raw = localStorage.getItem(KEYS.courseNotes)
+    if (raw) {
+      const parsed = JSON.parse(raw) as CourseNote[]
+      if (Array.isArray(parsed)) return parsed
+    }
+  } catch {
+    // Fall through to migration
+  }
+
+  // One-time seamless migration from legacy single folder.note & standalone floating scratchpad
+  const migrated: CourseNote[] = []
+  const now = new Date().toISOString()
+
+  for (const folder of folders) {
+    if (folder.note && folder.note.trim()) {
+      migrated.push({
+        id: `note-${slugify(folder.name)}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        folderId: folder.id,
+        title: `${folder.name} 课程笔记`,
+        content: folder.note,
+        createdAt: folder.createdAt || now,
+        updatedAt: folder.updatedAt || now,
+      })
+    }
+  }
+
+  try {
+    const legacyText = localStorage.getItem(LEGACY_FLOATING_TEXT_KEY) || ''
+    const legacyDraw = localStorage.getItem(LEGACY_FLOATING_DRAW_KEY) || ''
+    if ((legacyText.trim() || legacyDraw) && folders.length > 0) {
+      migrated.unshift({
+        id: `note-quick-${Date.now()}`,
+        folderId: folders[0].id,
+        title: '随手记草稿',
+        content: legacyText,
+        sketchDataUrl: legacyDraw || undefined,
+        createdAt: now,
+        updatedAt: now,
+      })
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  saveJson(KEYS.courseNotes, migrated)
+  return migrated
+}
+
+export function saveCourseNotes(notes: CourseNote[]): void {
+  saveJson(KEYS.courseNotes, notes)
 }
 
 export function slugify(input: string): string {
