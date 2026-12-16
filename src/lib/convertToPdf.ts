@@ -1,5 +1,3 @@
-import JSZip from 'jszip'
-import { PDFDocument } from 'pdf-lib'
 import type { AppSettings, DocumentKind } from '../types'
 import { getDesktopBridge, saveExportFile } from './export'
 import { renderMarkdownWithMath } from './markdownMath'
@@ -111,8 +109,9 @@ function buildPrintableHtml(title: string, bodyHtml: string, landscape = false):
 </html>`
 }
 
-/** Convert an image File (PNG/JPG/WEBP/BMP) into a crisp single-page PDF using pdf-lib */
+/** Convert an image File (PNG/JPG/WEBP/BMP) into a crisp single-page PDF using pdf-lib (lazy-loaded) */
 export async function convertImageToPdf(file: File): Promise<ConversionResult> {
+  const { PDFDocument } = await import('pdf-lib')
   const pdfDoc = await PDFDocument.create()
   const lower = file.name.toLowerCase()
   let imgBytes: Uint8Array
@@ -164,8 +163,9 @@ export async function convertImageToPdf(file: File): Promise<ConversionResult> {
   return { pdfFile, engine: '内置图片转 PDF' }
 }
 
-/** Extract clean slide text from .pptx via JSZip (zero-dependency fallback) */
+/** Extract clean slide text from .pptx via JSZip (lazy-loaded fallback) */
 async function extractPptxSlides(file: File): Promise<Array<{ index: number; lines: string[] }>> {
+  const { default: JSZip } = await import('jszip')
   const zip = await JSZip.loadAsync(await file.arrayBuffer())
   const slideEntries = Object.keys(zip.files)
     .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
@@ -195,8 +195,9 @@ async function extractPptxSlides(file: File): Promise<Array<{ index: number; lin
   return slides
 }
 
-/** Extract paragraphs from .docx via JSZip (zero-dependency fallback) */
+/** Extract paragraphs from .docx via JSZip (lazy-loaded fallback) */
 async function extractDocxParagraphs(file: File): Promise<string[]> {
+  const { default: JSZip } = await import('jszip')
   const zip = await JSZip.loadAsync(await file.arrayBuffer())
   const docXmlFile = zip.files['word/document.xml']
   if (!docXmlFile) return []

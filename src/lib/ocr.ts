@@ -1,4 +1,3 @@
-import { createWorker } from 'tesseract.js'
 import type { AppSettings, OcrLanguage } from '../types'
 
 export interface OcrProgress {
@@ -7,8 +6,7 @@ export interface OcrProgress {
 }
 
 /**
- * Browser-side Tesseract.js OCR fallback (works on both PDF page canvases and image files).
- * When Codex's local backend is online, high-precision OCR can route through `/api/documents/extract`.
+ * Browser-side Tesseract.js OCR fallback (dynamically loaded only when needed).
  */
 export async function runTesseractOcr(
   source: HTMLCanvasElement | HTMLImageElement | File | Blob | string,
@@ -16,6 +14,7 @@ export async function runTesseractOcr(
   onProgress?: (p: OcrProgress) => void,
 ): Promise<string> {
   onProgress?.({ status: '正在初始化本地浏览器 OCR 引擎...', progress: 5 })
+  const { createWorker } = await import('tesseract.js')
 
   const worker = await createWorker(lang, 1, {
     logger: (m) => {
@@ -47,7 +46,7 @@ export async function runVisionApiOcr(
   onProgress?: (p: OcrProgress) => void,
 ): Promise<string> {
   if (!settings.aiApiKey.trim()) {
-    throw new Error('请先在「后端与设置」填写 OpenAI 兼容 API Key，或启动 Codex 本地后端 OCR')
+    throw new Error('请先在「系统设置」填写 API Key，或连接本地增强服务')
   }
 
   onProgress?.({ status: '正在发送页面至多模态模型识别公式与文本...', progress: 30 })

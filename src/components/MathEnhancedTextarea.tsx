@@ -1,5 +1,7 @@
 import {
   forwardRef,
+  lazy,
+  Suspense,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -19,7 +21,10 @@ import {
   type MathSymbolItem,
 } from '../lib/mathSymbols'
 import { MarkdownMathView } from './MarkdownMathView'
-import { MathFormulaModal } from './MathFormulaModal'
+
+const MathFormulaModal = lazy(() =>
+  import('./MathFormulaModal').then((m) => ({ default: m.MathFormulaModal })),
+)
 
 export interface MathTextareaHandle {
   focus: () => void
@@ -447,14 +452,18 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
           </div>
         )}
 
-        {/* Visual WYSIWYG MathLive Equation Modal */}
-        <MathFormulaModal
-          open={formulaModal.open}
-          initialLatex={formulaModal.initialLatex}
-          initialDisplay={formulaModal.initialDisplay}
-          onConfirm={handleFormulaConfirm}
-          onClose={() => setFormulaModal((prev) => ({ ...prev, open: false }))}
-        />
+        {/* Visual WYSIWYG MathLive Equation Modal (lazy-loaded on demand) */}
+        {formulaModal.open && (
+          <Suspense fallback={null}>
+            <MathFormulaModal
+              open={formulaModal.open}
+              initialLatex={formulaModal.initialLatex}
+              initialDisplay={formulaModal.initialDisplay}
+              onConfirm={handleFormulaConfirm}
+              onClose={() => setFormulaModal((prev) => ({ ...prev, open: false }))}
+            />
+          </Suspense>
+        )}
       </div>
     )
   },

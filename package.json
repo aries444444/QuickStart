@@ -19,16 +19,27 @@
   "build": {
     "appId": "com.quickstart.reader",
     "productName": "QuickStart",
-    "asar": false,
+    "asar": true,
+    "asarUnpack": [
+      "build/icon.png"
+    ],
+    "compression": "maximum",
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"
     },
     "files": [
       "dist/**/*",
+      "!dist/pdfs/**/*",
       "electron/**/*",
       "build/icon.png",
-      "package.json"
+      "package.json",
+      "!node_modules/**/*"
     ],
     "win": {
       "icon": "build/icon.png",

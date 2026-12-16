@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   BookMarked,
   BookOpen,
@@ -21,16 +21,27 @@ import {
 } from './api/client'
 import { CreateCourseModal, SUPPORTED_EXTENSIONS } from './components/CreateCourseModal'
 import { DashboardView } from './components/DashboardView'
-import { DocumentReader } from './components/DocumentReader'
-import { FloatingNotePad } from './components/FloatingNotePad'
-import { LibraryView } from './components/LibraryView'
-import { ManualView } from './components/ManualView'
 import {
   hasSeenOnboarding,
   markOnboardingSeen,
   OnboardingModal,
 } from './components/OnboardingModal'
-import { SettingsView } from './components/SettingsView'
+
+const DocumentReader = lazy(() =>
+  import('./components/DocumentReader').then((m) => ({ default: m.DocumentReader })),
+)
+const FloatingNotePad = lazy(() =>
+  import('./components/FloatingNotePad').then((m) => ({ default: m.FloatingNotePad })),
+)
+const LibraryView = lazy(() =>
+  import('./components/LibraryView').then((m) => ({ default: m.LibraryView })),
+)
+const ManualView = lazy(() =>
+  import('./components/ManualView').then((m) => ({ default: m.ManualView })),
+)
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+)
 import { detectDocumentKind } from './lib/documents'
 import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf'
 import { syncDownloadDirToDesktop } from './lib/export'
@@ -852,21 +863,25 @@ export function App() {
             setActiveView({ type: 'library' })
           }}
         />
-        <FloatingNotePad
-          open={floatingPadOpen}
-          settings={settings}
-          folders={folders}
-          activeFolderId={activeFolderId}
-          notes={courseNotes}
-          selectedNoteId={floatingNoteId}
-          initialTab={floatingPadTab}
-          onSelectNote={setFloatingNoteId}
-          onCreateNote={handleCreateNote}
-          onUpdateNote={handleUpdateNote}
-          onDeleteNote={(id) => handleDeleteNotes([id])}
-          onClose={() => setFloatingPadOpen(false)}
-          onNotify={notify}
-        />
+        {floatingPadOpen && (
+          <Suspense fallback={null}>
+            <FloatingNotePad
+              open={floatingPadOpen}
+              settings={settings}
+              folders={folders}
+              activeFolderId={activeFolderId}
+              notes={courseNotes}
+              selectedNoteId={floatingNoteId}
+              initialTab={floatingPadTab}
+              onSelectNote={setFloatingNoteId}
+              onCreateNote={handleCreateNote}
+              onUpdateNote={handleUpdateNote}
+              onDeleteNote={(id) => handleDeleteNotes([id])}
+              onClose={() => setFloatingPadOpen(false)}
+              onNotify={notify}
+            />
+          </Suspense>
+        )}
         <OnboardingModal
           open={onboardingOpen}
           onDismiss={dismissOnboarding}
@@ -1023,7 +1038,14 @@ export function App() {
 
       {/* Main Content */}
       <main className="relative flex-1">
-        {activeView.type === 'library' && (
+        <Suspense
+          fallback={
+            <div className="flex h-[calc(100vh-48px)] items-center justify-center text-xs text-zinc-500">
+              正在加载工作区...
+            </div>
+          }
+        >
+          {activeView.type === 'library' && (
           <LibraryView
             folders={folders}
             activeFolderId={activeFolderId}
@@ -1101,6 +1123,7 @@ export function App() {
             </div>
           )
         })}
+        </Suspense>
       </main>
 
       {/* Course Creation Modal (inside Learning Notes module) */}
@@ -1111,21 +1134,25 @@ export function App() {
       />
 
       {/* Global Floating Quick-Note & Pen Sketchpad */}
-      <FloatingNotePad
-        open={floatingPadOpen}
-        settings={settings}
-        folders={folders}
-        activeFolderId={activeFolderId}
-        notes={courseNotes}
-        selectedNoteId={floatingNoteId}
-        initialTab={floatingPadTab}
-        onSelectNote={setFloatingNoteId}
-        onCreateNote={handleCreateNote}
-        onUpdateNote={handleUpdateNote}
-        onDeleteNote={(id) => handleDeleteNotes([id])}
-        onClose={() => setFloatingPadOpen(false)}
-        onNotify={notify}
-      />
+      {floatingPadOpen && (
+        <Suspense fallback={null}>
+          <FloatingNotePad
+            open={floatingPadOpen}
+            settings={settings}
+            folders={folders}
+            activeFolderId={activeFolderId}
+            notes={courseNotes}
+            selectedNoteId={floatingNoteId}
+            initialTab={floatingPadTab}
+            onSelectNote={setFloatingNoteId}
+            onCreateNote={handleCreateNote}
+            onUpdateNote={handleUpdateNote}
+            onDeleteNote={(id) => handleDeleteNotes([id])}
+            onClose={() => setFloatingPadOpen(false)}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
       {/* First-Run Dismissible Onboarding Guide */}
       <OnboardingModal
