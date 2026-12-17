@@ -1111,6 +1111,7 @@ export function App() {
                   handleAddGlossaryTerm(doc.folderId, term, translation)
                 }
                 activeDoc={doc}
+                isActive={isVisible}
                 localFile={localFileMap[doc.id]}
                 annotations={annotationsMap[doc.id] ?? []}
                 settings={settings}

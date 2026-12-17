@@ -3,14 +3,17 @@ import {
   CheckCircle2,
   FolderOpen,
   FolderOutput,
+  History,
   Plug,
   RefreshCw,
   RotateCcw,
   Server,
   SlidersHorizontal,
+  Trash2,
   XCircle,
 } from 'lucide-react'
 import { getDesktopBridge, openDownloadFolder, pickDownloadFolder } from '../lib/export'
+import { clearAllReadingStates, loadReadingStateMap } from '../lib/storage'
 import { BUILTIN_TOOLS } from '../services/registry'
 import type { AppSettings, BackendHealth } from '../types'
 
@@ -32,10 +35,13 @@ export function SettingsView({
   const [section, setSection] = useState<'general' | 'translation' | 'backend' | 'tools'>(
     'general',
   )
+  const [savedHistoryCount, setSavedHistoryCount] = useState<number>(
+    () => Object.keys(loadReadingStateMap()).length,
+  )
   const isDesktop = Boolean(getDesktopBridge()?.isDesktop)
 
   const tabs = [
-    { id: 'general', label: '下载与导出位置', icon: FolderOutput },
+    { id: 'general', label: '常规与导出', icon: FolderOutput },
     { id: 'translation', label: '翻译与 OCR', icon: SlidersHorizontal },
     { id: 'backend', label: '本地服务连接', icon: Server },
     { id: 'tools', label: '引擎与扩展', icon: Plug },
@@ -73,6 +79,7 @@ export function SettingsView({
         {/* Right Panel */}
         <div className="space-y-5 md:col-span-9">
           {section === 'general' && (
+            <>
             <div className="space-y-5 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
               <div className="border-b border-zinc-800/80 pb-4">
                 <h2 className="text-sm font-semibold text-zinc-100">默认下载与导出文件夹</h2>
@@ -125,6 +132,52 @@ export function SettingsView({
                 </div>
               </div>
             </div>
+
+            {/* Reading State Memory Setting */}
+            <div className="space-y-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-4">
+                <div className="flex items-center gap-2">
+                  <History className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">文件阅读历史状态</h2>
+                </div>
+                <span className="text-[11px] text-zinc-500">已记录 {savedHistoryCount} 份文件</span>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-4 py-3">
+                <div>
+                  <p className="text-xs font-medium text-zinc-100">
+                    保留每个文件的上次阅读位置
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-500">
+                    下次打开同一文件时自动回到上次停留的页码、滚动位置与缩放比例。
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.rememberReadingState}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, rememberReadingState: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 rounded border-zinc-700 bg-zinc-900"
+                />
+              </label>
+
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  disabled={savedHistoryCount === 0}
+                  onClick={() => {
+                    clearAllReadingStates()
+                    setSavedHistoryCount(0)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-35"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  清除全部阅读位置记录
+                </button>
+              </div>
+            </div>
+            </>
           )}
 
           {section === 'translation' && (

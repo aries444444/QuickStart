@@ -103,8 +103,17 @@ export interface OpenDocumentTab {
 export type TranslationProvider = 'backend' | 'free-google' | 'free-mymemory' | 'openai-compatible'
 export type OcrLanguage = 'eng' | 'chi_sim' | 'eng+chi_sim'
 
+export interface DocumentReadingState {
+  pageNumber: number
+  scale: number
+  scrollTop: number
+  scrollLeft: number
+  updatedAt: string
+}
+
 export interface AppSettings {
   downloadDir: string
+  rememberReadingState: boolean
   backendUrl: string
   preferBackend: boolean
   translationProvider: TranslationProvider

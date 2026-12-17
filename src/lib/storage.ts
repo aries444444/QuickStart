@@ -3,6 +3,7 @@ import type {
   CourseFolder,
   CourseNote,
   DocumentAnnotation,
+  DocumentReadingState,
   HighlightColor,
 } from '../types'
 
@@ -12,6 +13,7 @@ const KEYS = {
   folders: 'quickstart:folders:v1',
   docOverrides: 'quickstart:doc-overrides:v1',
   courseNotes: 'quickstart:course-notes:v1',
+  readingState: 'quickstart:reading-state:v1',
 }
 
 const LEGACY_FLOATING_TEXT_KEY = 'quickstart:floating-note:text:v1'
@@ -81,6 +83,7 @@ export const COLOR_ORDER: HighlightColor[] = ['yellow', 'blue', 'green', 'pink',
 
 export const DEFAULT_SETTINGS: AppSettings = {
   downloadDir: '',
+  rememberReadingState: true,
   backendUrl: 'http://localhost:8000',
   preferBackend: true,
   translationProvider: 'free-google',
@@ -198,6 +201,35 @@ export function loadCourseNotes(folders: CourseFolder[]): CourseNote[] {
 
 export function saveCourseNotes(notes: CourseNote[]): void {
   saveJson(KEYS.courseNotes, notes)
+}
+
+export function loadReadingStateMap(): Record<string, DocumentReadingState> {
+  return loadJson<Record<string, DocumentReadingState>>(KEYS.readingState, {})
+}
+
+export function getDocumentReadingState(docId: string): DocumentReadingState | null {
+  const map = loadReadingStateMap()
+  return map[docId] ?? null
+}
+
+export function saveDocumentReadingState(
+  docId: string,
+  state: Omit<DocumentReadingState, 'updatedAt'>,
+): void {
+  const map = loadReadingStateMap()
+  map[docId] = {
+    ...state,
+    updatedAt: new Date().toISOString(),
+  }
+  saveJson(KEYS.readingState, map)
+}
+
+export function clearAllReadingStates(): void {
+  try {
+    localStorage.removeItem(KEYS.readingState)
+  } catch {
+    // Ignore
+  }
 }
 
 export function slugify(input: string): string {

@@ -41,7 +41,9 @@ import {
 import {
   COLOR_ORDER,
   exportAnnotationsAsMarkdown,
+  getDocumentReadingState,
   HIGHLIGHT_COLORS,
+  saveDocumentReadingState,
 } from '../lib/storage'
 import type { MatchedGlossaryTerm } from '../lib/glossary'
 import { translateText } from '../lib/translate'
@@ -67,6 +69,7 @@ interface DocumentReaderProps {
   courseGlossary?: GlossaryEntry[]
   onAddGlossaryTerm?: (term: string, translation: string) => void
   activeDoc: DocumentItem
+  isActive?: boolean
   localFile?: File
   annotations: DocumentAnnotation[]
   settings: AppSettings
@@ -250,6 +253,7 @@ export function DocumentReader({
   courseGlossary = [],
   onAddGlossaryTerm,
   activeDoc,
+  isActive = true,
   localFile,
   annotations,
   settings,
@@ -264,6 +268,12 @@ export function DocumentReader({
   const imageRef = useRef<HTMLImageElement>(null)
   const visualSurfaceRef = useRef<HTMLDivElement>(null)
   const textContainerRef = useRef<HTMLDivElement>(null)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+
+  const pendingScrollRef = useRef<{ top: number; left: number } | null>(null)
+  const lastKnownScrollRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 })
+  const isRestoringRef = useRef(true)
+  const scrollSaveTimerRef = useRef<number | null>(null)
 
   const [pdfDoc, setPdfDoc] = useState<LoadedPdf | null>(null)
   const [numPages, setNumPages] = useState(1)
@@ -353,16 +363,126 @@ export function DocumentReader({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [annotationPopover, translatePopover, tool])
 
-  // Load document on switch
+  const latestReadingRef = useRef({
+    docId: activeDoc.id,
+    pageNumber,
+    scale,
+    remember: settings.rememberReadingState,
+  })
+  latestReadingRef.current = {
+    docId: activeDoc.id,
+    pageNumber,
+    scale,
+    remember: settings.rememberReadingState,
+  }
+
+  const persistCurrentReadingState = useCallback(() => {
+    const cur = latestReadingRef.current
+    if (!cur.remember || isRestoringRef.current) return
+    const scroller = scrollContainerRef.current
+    const isVisible = Boolean(scroller && scroller.offsetParent !== null)
+    const scrollTop = isVisible && scroller ? Math.round(scroller.scrollTop) : lastKnownScrollRef.current.top
+    const scrollLeft = isVisible && scroller ? Math.round(scroller.scrollLeft) : lastKnownScrollRef.current.left
+    if (isVisible) {
+      lastKnownScrollRef.current = { top: scrollTop, left: scrollLeft }
+    }
+    saveDocumentReadingState(cur.docId, {
+      pageNumber: cur.pageNumber,
+      scale: cur.scale,
+      scrollTop,
+      scrollLeft,
+    })
+  }, [])
+
+  const applyPendingScroll = useCallback(() => {
+    const pending = pendingScrollRef.current
+    const scroller = scrollContainerRef.current
+    if (pending && scroller) {
+      requestAnimationFrame(() => {
+        if (!scrollContainerRef.current) return
+        scrollContainerRef.current.scrollTo({
+          top: pending.top,
+          left: pending.left,
+          behavior: 'auto',
+        })
+        lastKnownScrollRef.current = { top: pending.top, left: pending.left }
+        pendingScrollRef.current = null
+        isRestoringRef.current = false
+      })
+    } else {
+      isRestoringRef.current = false
+    }
+  }, [])
+
+  const handleReaderScroll = useCallback(() => {
+    const scroller = scrollContainerRef.current
+    if (scroller && scroller.offsetParent !== null) {
+      lastKnownScrollRef.current = {
+        top: Math.round(scroller.scrollTop),
+        left: Math.round(scroller.scrollLeft),
+      }
+    }
+    if (!latestReadingRef.current.remember || isRestoringRef.current) return
+    if (scrollSaveTimerRef.current !== null) {
+      window.clearTimeout(scrollSaveTimerRef.current)
+    }
+    scrollSaveTimerRef.current = window.setTimeout(() => {
+      scrollSaveTimerRef.current = null
+      persistCurrentReadingState()
+    }, 180)
+  }, [persistCurrentReadingState])
+
+  // Persist immediately whenever pageNumber or scale changes (once initial restore completes)
+  useEffect(() => {
+    persistCurrentReadingState()
+  }, [pageNumber, scale, persistCurrentReadingState])
+
+  // Restore scroll position when switching back to a previously hidden tab (display:none resets scrollTop in Chromium)
+  useEffect(() => {
+    if (!isActive || isRestoringRef.current) return
+    const scroller = scrollContainerRef.current
+    if (!scroller) return
+    const { top, left } = lastKnownScrollRef.current
+    if (top > 0 || left > 0) {
+      requestAnimationFrame(() => {
+        scrollContainerRef.current?.scrollTo({ top, left, behavior: 'auto' })
+      })
+    }
+  }, [isActive])
+
+  // Flush final reading position when closing the tab, unmounting, or exiting the app
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      persistCurrentReadingState()
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      if (scrollSaveTimerRef.current !== null) {
+        window.clearTimeout(scrollSaveTimerRef.current)
+      }
+      persistCurrentReadingState()
+    }
+  }, [persistCurrentReadingState])
+
+  // Load document on switch (and restore last reading position if enabled in Settings)
   useEffect(() => {
     if (!activeDoc) return
     let cancelled = false
+    isRestoringRef.current = true
     setDocError(null)
-    setPageNumber(1)
     setPdfDoc(null)
     setTranslatePopover(null)
     setAnnotationPopover(null)
     setAutoOcrStatus(null)
+
+    const saved = settings.rememberReadingState ? getDocumentReadingState(activeDoc.id) : null
+    const restoredScale =
+      saved && Number.isFinite(saved.scale) ? Math.min(2.6, Math.max(0.5, saved.scale)) : 1.0
+    setScale(restoredScale)
+    pendingScrollRef.current = saved
+      ? { top: Math.max(0, saved.scrollTop || 0), left: Math.max(0, saved.scrollLeft || 0) }
+      : { top: 0, left: 0 }
 
     if (activeDoc.kind === 'pdf') {
       setLoadingDoc(true)
@@ -372,10 +492,17 @@ export function DocumentReader({
             ? await loadPdfFromFile(localFile)
             : await loadPdfFromUrl(activeDoc.url)
           if (cancelled) return
+          const targetPage = saved
+            ? Math.min(Math.max(1, Math.round(saved.pageNumber || 1)), loaded.numPages)
+            : 1
           setPdfDoc(loaded)
           setNumPages(loaded.numPages)
+          setPageNumber(targetPage)
         } catch (err) {
-          if (!cancelled) setDocError(err instanceof Error ? err.message : 'PDF 加载失败')
+          if (!cancelled) {
+            setDocError(err instanceof Error ? err.message : 'PDF 加载失败')
+            isRestoringRef.current = false
+          }
         } finally {
           if (!cancelled) setLoadingDoc(false)
         }
@@ -386,12 +513,23 @@ export function DocumentReader({
       const backendPageCount = activeDoc.extractedPages
         ? Object.keys(activeDoc.extractedPages).length
         : 1
-      setNumPages(Math.max(1, backendPageCount))
+      const total = Math.max(1, backendPageCount)
+      const targetPage = saved
+        ? Math.min(Math.max(1, Math.round(saved.pageNumber || 1)), total)
+        : 1
+      setNumPages(total)
+      setPageNumber(targetPage)
+      if (activeDoc.kind !== 'image') {
+        requestAnimationFrame(() => {
+          if (!cancelled) applyPendingScroll()
+        })
+      }
     }
 
     return () => {
       cancelled = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDoc.id, activeDoc.kind, activeDoc.url, activeDoc.extractedPages, localFile])
 
   // Render PDF page + selectable text layer + automatic OCR when a PDF page is a scan
@@ -412,6 +550,7 @@ export function DocumentReader({
       try {
         await renderPdfPageToCanvas(pdfDoc, pageNumber, canvasRef.current!, scale)
         if (cancelled) return
+        applyPendingScroll()
         if (textLayerRef.current) {
           const tl = await renderPdfTextLayer(pdfDoc, pageNumber, textLayerRef.current, scale)
           if (cancelled) {
@@ -1072,6 +1211,8 @@ export function DocumentReader({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Document Canvas / Text Area */}
         <div
+          ref={scrollContainerRef}
+          onScroll={handleReaderScroll}
           onMouseUp={handleTextSelectionMouseUp}
           className="relative flex flex-1 flex-col overflow-auto p-6"
         >
@@ -1191,6 +1332,7 @@ export function DocumentReader({
             >
               <img
                 ref={imageRef}
+                onLoad={applyPendingScroll}
                 src={activeDoc.objectUrl || activeDoc.url}
                 alt={activeDoc.title}
                 draggable={false}
