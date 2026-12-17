@@ -3,6 +3,7 @@ import {
   forwardRef,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -10,11 +11,14 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import Placeholder from '@tiptap/extension-placeholder'
+import TaskItem from '@tiptap/extension-task-item'
+import TaskList from '@tiptap/extension-task-list'
+import { EditorContent, useEditor } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
 import { Search, Sigma, X } from 'lucide-react'
-import { hasMathExpression, renderKatexString } from '../lib/markdownMath'
+import { renderKatexString } from '../lib/markdownMath'
 import {
-  findEnclosingMathSpan,
-  isCursorInsideMath,
   loadRecentSymbolIds,
   MATH_SYMBOLS,
   recordRecentSymbolId,
@@ -22,7 +26,12 @@ import {
   SHORTHAND_MAP,
   type MathSymbolItem,
 } from '../lib/mathSymbols'
-import { MarkdownMathView } from './MarkdownMathView'
+import { markdownToTiptapDoc, tiptapDocToMarkdown } from '../lib/richMarkdown'
+import {
+  MathBlockExtension,
+  MathInlineExtension,
+  PlotBlockExtension,
+} from './MathRichNodes'
 
 const MathFormulaModal = lazy(() =>
   import('./MathFormulaModal').then((m) => ({ default: m.MathFormulaModal })),
@@ -76,18 +85,29 @@ interface MathEnhancedTextareaProps {
   placeholder?: string
   rows?: number
   autoFocus?: boolean
+  compact?: boolean
   className?: string
   containerClassName?: string
-  /** Show a compact live KaTeX preview strip below the textarea when math is present */
+  /** Kept for backwards compatibility; formulas now render inline WYSIWYG directly */
   showInlineMathPreview?: boolean
   /** Popup direction for the slash/symbol picker */
   pickerPlacement?: 'top' | 'bottom' | 'inset-top'
 }
 
 interface SlashState {
-  /** Start index of the `/` character in `value`, or null when opened via toolbar button */
-  triggerIndex: number | null
+  /** ProseMirror document position of the `/` character, or null when opened via toolbar button */
+  triggerFrom: number | null
   query: string
+}
+
+interface FormulaModalState {
+  open: boolean
+  initialLatex: string
+  initialDisplay: boolean
+  /** When clicking an existing rendered math node, stores its ProseMirror position & kind */
+  editingNode: { pos: number; display: boolean } | null
+  /** Saved text selection range when inserting a new formula */
+  insertRange: { from: number; to: number } | null
 }
 
 export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedTextareaProps>(
@@ -95,42 +115,37 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
     {
       value,
       onChange,
-      placeholder,
+      placeholder = '输入内容（支持 / 搜符号、;a 空格、Ctrl+M 公式盒）',
       rows,
-      autoFocus,
+      autoFocus = false,
+      compact = false,
       className = '',
       containerClassName = '',
-      showInlineMathPreview = false,
       pickerPlacement = 'bottom',
     },
     ref,
   ) {
-    const textareaRef = useRef<HTMLTextAreaElement>(null)
     const manualSearchRef = useRef<HTMLInputElement>(null)
+    const lastEmittedRef = useRef<string>(value)
+    const onChangeRef = useRef(onChange)
+    onChangeRef.current = onChange
 
     const [slash, setSlash] = useState<SlashState | null>(null)
     const [highlightIdx, setHighlightIdx] = useState(0)
     const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentSymbolIds())
-    const [previewCollapsed, setPreviewCollapsed] = useState(false)
 
-    // MathLive Visual Formula Modal state
-    const [formulaModal, setFormulaModal] = useState<{
-      open: boolean
-      initialLatex: string
-      initialDisplay: boolean
-      replaceRange: { start: number; end: number } | null
-    }>({
+    const [formulaModal, setFormulaModal] = useState<FormulaModalState>({
       open: false,
       initialLatex: '',
       initialDisplay: false,
-      replaceRange: null,
+      editingNode: null,
+      insertRange: null,
     })
 
     const pickerItems = useMemo(() => {
       if (!slash) return []
       const q = slash.query.trim()
       if (!q) {
-        // Put recent symbols first, then default high-frequency symbols
         const recentSet = new Set(recentIds)
         const recents = recentIds
           .map((id) => MATH_SYMBOLS.find((s) => s.id === id))
@@ -145,219 +160,469 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
       setHighlightIdx(0)
     }, [slash?.query])
 
-    const openFormulaModalFromCursor = () => {
-      const el = textareaRef.current
-      const selStart = el?.selectionStart ?? value.length
-      const selEnd = el?.selectionEnd ?? value.length
+    // Stable refs for ProseMirror keyboard & node callbacks
+    const slashRef = useRef(slash)
+    slashRef.current = slash
+    const pickerItemsRef = useRef(pickerItems)
+    pickerItemsRef.current = pickerItems
+    const highlightIdxRef = useRef(highlightIdx)
+    highlightIdxRef.current = highlightIdx
 
-      // 1. If cursor is already inside an existing $...$ or $$...$$, edit it visually!
-      const enclosing = findEnclosingMathSpan(value, selStart)
-      if (enclosing) {
+    const openEditExistingFormulaRef = useRef<(pos: number, latex: string, display: boolean) => void>(
+      () => {},
+    )
+    const insertPlotAfterNodeRef = useRef<(pos: number, nodeSize: number, expr: string) => void>(
+      () => {},
+    )
+    const openNewFormulaModalRef = useRef<() => void>(() => {})
+    const applySymbolRef = useRef<(item: MathSymbolItem) => void>(() => {})
+
+    const extensions = useMemo(
+      () => [
+        StarterKit.configure({
+          heading: { levels: [1, 2, 3] },
+        }),
+        TaskList,
+        TaskItem.configure({ nested: true }),
+        Placeholder.configure({
+          placeholder,
+          emptyEditorClass: 'is-editor-empty',
+        }),
+        MathInlineExtension.configure({
+          compact,
+          onEditFormula: (pos, latex, display) =>
+            openEditExistingFormulaRef.current(pos, latex, display),
+          onInsertPlotAfter: (pos, nodeSize, expr) =>
+            insertPlotAfterNodeRef.current(pos, nodeSize, expr),
+        }),
+        MathBlockExtension.configure({
+          compact,
+          onEditFormula: (pos, latex, display) =>
+            openEditExistingFormulaRef.current(pos, latex, display),
+          onInsertPlotAfter: (pos, nodeSize, expr) =>
+            insertPlotAfterNodeRef.current(pos, nodeSize, expr),
+        }),
+        PlotBlockExtension.configure({
+          compact,
+          onEditFormula: () => {},
+          onInsertPlotAfter: () => {},
+        }),
+      ],
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [compact],
+    )
+
+    const detectSlashFromEditor = useCallback(
+      (ed: ReturnType<typeof useEditor>) => {
+        if (!ed) return
+        const { from, empty } = ed.state.selection
+        if (!empty) {
+          setSlash((curr) => (curr && curr.triggerFrom !== null ? null : curr))
+          return
+        }
+        const $from = ed.state.doc.resolve(from)
+        if (!$from.parent.isTextblock) {
+          setSlash((curr) => (curr && curr.triggerFrom !== null ? null : curr))
+          return
+        }
+        const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\0', '\0')
+        const match = textBefore.match(/(?:^|[\s(（【,，;；])(\/([^\s/\0]{0,20}))$/)
+        if (match) {
+          const slashToken = match[1]
+          const query = match[2] || ''
+          setSlash({ triggerFrom: from - slashToken.length, query })
+        } else {
+          setSlash((curr) => (curr && curr.triggerFrom !== null ? null : curr))
+        }
+      },
+      [],
+    )
+
+    const editor = useEditor({
+      extensions,
+      content: markdownToTiptapDoc(value),
+      autofocus: autoFocus ? 'end' : false,
+      editorProps: {
+        attributes: {
+          class: `qs-rich-prosemirror outline-none ${compact ? 'qs-rich-compact' : ''}`,
+        },
+        handleKeyDown: (view, event) => {
+          // 1. Ctrl+M / Cmd+M -> Open visual WYSIWYG formula modal
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'm') {
+            event.preventDefault()
+            setSlash(null)
+            openNewFormulaModalRef.current()
+            return true
+          }
+
+          // 2. Navigate slash symbol popup via keyboard
+          const curSlash = slashRef.current
+          if (curSlash && curSlash.triggerFrom !== null) {
+            const items = pickerItemsRef.current
+            if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              setHighlightIdx((i) => (items.length > 0 ? (i + 1) % items.length : 0))
+              return true
+            }
+            if (event.key === 'ArrowUp') {
+              event.preventDefault()
+              setHighlightIdx((i) =>
+                items.length > 0 ? (i - 1 + items.length) % items.length : 0,
+              )
+              return true
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && items[highlightIdxRef.current]) {
+              event.preventDefault()
+              applySymbolRef.current(items[highlightIdxRef.current])
+              return true
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setSlash(null)
+              return true
+            }
+          }
+
+          // 3. Auto-shorthand `;code` + Space -> renders inline KaTeX formula immediately!
+          if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const { from, empty } = view.state.selection
+            if (empty) {
+              const $from = view.state.doc.resolve(from)
+              if ($from.parent.isTextblock) {
+                const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\0', '\0')
+                const match = textBefore.match(/(;[A-Za-z<>=\-.!~+]+)$/)
+                if (match) {
+                  const token = match[1]
+                  const replacementLatex = SHORTHAND_MAP[token]
+                  if (replacementLatex) {
+                    event.preventDefault()
+                    const mathNode = view.state.schema.nodes.mathInline?.create({
+                      latex: replacementLatex,
+                    })
+                    if (mathNode) {
+                      const tr = view.state.tr
+                        .delete(from - token.length, from)
+                        .insert(from - token.length, [mathNode, view.state.schema.text(' ')])
+                      view.dispatch(tr)
+                      setSlash(null)
+                      return true
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // 4. Typing closing `$` for inline `$...$` automatically renders inline KaTeX!
+          if (event.key === '$' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const { from, empty } = view.state.selection
+            if (empty) {
+              const $from = view.state.doc.resolve(from)
+              if ($from.parent.isTextblock) {
+                const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\0', '\0')
+                const m = textBefore.match(/(?<!\\)\$([^$\0]+)$/)
+                if (m && m[1].trim()) {
+                  event.preventDefault()
+                  const latex = m[1].trim()
+                  const mathNode = view.state.schema.nodes.mathInline?.create({ latex })
+                  if (mathNode) {
+                    const startPos = from - m[0].length
+                    const tr = view.state.tr
+                      .delete(startPos, from)
+                      .insert(startPos, [mathNode, view.state.schema.text(' ')])
+                    view.dispatch(tr)
+                    return true
+                  }
+                }
+              }
+            }
+          }
+
+          return false
+        },
+      },
+      onUpdate: ({ editor: ed }) => {
+        const md = tiptapDocToMarkdown(ed.getJSON())
+        lastEmittedRef.current = md
+        onChangeRef.current(md)
+        detectSlashFromEditor(ed)
+      },
+      onSelectionUpdate: ({ editor: ed }) => {
+        detectSlashFromEditor(ed)
+      },
+    })
+
+    // Sync external value changes (e.g., switching notes or live edits from FloatingNotePad/LibraryView)
+    useEffect(() => {
+      if (!editor || editor.isDestroyed) return
+      if (value === lastEmittedRef.current) return
+      lastEmittedRef.current = value
+      editor.commands.setContent(markdownToTiptapDoc(value), { emitUpdate: false })
+    }, [editor, value])
+
+    // Open modal to edit an existing rendered formula node
+    openEditExistingFormulaRef.current = (pos: number, latex: string, display: boolean) => {
+      setSlash(null)
+      setFormulaModal({
+        open: true,
+        initialLatex: latex,
+        initialDisplay: display,
+        editingNode: { pos, display },
+        insertRange: null,
+      })
+    }
+
+    // Insert an interactive FormulaPlotCard block right after a MathBlock node
+    insertPlotAfterNodeRef.current = (pos: number, nodeSize: number, expr: string) => {
+      if (!editor || editor.isDestroyed) return
+      const insertPos = pos + nodeSize
+      const afterNode = editor.state.doc.nodeAt(insertPos)
+      // Avoid inserting a duplicate adjacent plot block for the same formula
+      if (afterNode && afterNode.type.name === 'plotBlock' && afterNode.attrs.expression === expr) {
+        return
+      }
+      const needsTrailingPara = !afterNode || afterNode.isAtom
+      const nodesToInsert = needsTrailingPara
+        ? [{ type: 'plotBlock', attrs: { expression: expr } }, { type: 'paragraph' }]
+        : [{ type: 'plotBlock', attrs: { expression: expr } }]
+      editor.chain().focus().insertContentAt(insertPos, nodesToInsert).run()
+    }
+
+    const openFormulaModalFromCursor = useCallback(() => {
+      if (!editor || editor.isDestroyed) return
+      const { from, to } = editor.state.selection
+
+      // If a math node is currently selected, edit it directly!
+      const selectedNode = editor.state.doc.nodeAt(from)
+      if (
+        selectedNode &&
+        (selectedNode.type.name === 'mathInline' || selectedNode.type.name === 'mathBlock') &&
+        to === from + selectedNode.nodeSize
+      ) {
         setFormulaModal({
           open: true,
-          initialLatex: enclosing.latex,
-          initialDisplay: enclosing.display,
-          replaceRange: { start: enclosing.start, end: enclosing.end },
+          initialLatex: String(selectedNode.attrs.latex || ''),
+          initialDisplay: selectedNode.type.name === 'mathBlock',
+          editingNode: { pos: from, display: selectedNode.type.name === 'mathBlock' },
+          insertRange: null,
         })
         return
       }
 
-      // 2. Otherwise prefill selected text (if any) and replace selection
-      const selected = selEnd > selStart ? value.slice(selStart, selEnd).trim() : ''
+      const selectedText =
+        to > from ? editor.state.doc.textBetween(from, to, ' ').trim().replace(/^\$+|\$+$/g, '') : ''
+
       setFormulaModal({
         open: true,
-        initialLatex: selected.replace(/^\$+|\$+$/g, ''),
+        initialLatex: selectedText,
         initialDisplay: false,
-        replaceRange: { start: selStart, end: selEnd },
+        editingNode: null,
+        insertRange: { from, to },
       })
-    }
+    }, [editor])
 
-    const openSymbolPickerManual = () => {
-      setSlash({ triggerIndex: null, query: '' })
+    openNewFormulaModalRef.current = openFormulaModalFromCursor
+
+    const openSymbolPickerManual = useCallback(() => {
+      setSlash({ triggerFrom: null, query: '' })
       setTimeout(() => manualSearchRef.current?.focus(), 0)
-    }
+    }, [])
 
-    const insertFormat = (prefix: string, suffix = '', fallback = '') => {
-      const el = textareaRef.current
-      if (!el) {
-        onChange(`${value}${prefix}${fallback}${suffix}`)
-        return
-      }
-      const start = el.selectionStart
-      const end = el.selectionEnd
-      const selected = value.slice(start, end) || fallback
-      const next = value.slice(0, start) + prefix + selected + suffix + value.slice(end)
-      onChange(next)
-      setTimeout(() => {
-        el.focus()
-        const cursorStart = start + prefix.length
-        el.setSelectionRange(cursorStart, cursorStart + selected.length)
-      }, 0)
-    }
+    // Map existing markdown toolbar buttons to true WYSIWYG formatting commands
+    const insertFormat = useCallback(
+      (prefix: string, suffix = '', fallback = '') => {
+        if (!editor || editor.isDestroyed) return
+        const chain = editor.chain().focus()
+        if (prefix === '## ') {
+          chain.toggleHeading({ level: 2 }).run()
+          return
+        }
+        if (prefix === '# ') {
+          chain.toggleHeading({ level: 1 }).run()
+          return
+        }
+        if (prefix === '### ') {
+          chain.toggleHeading({ level: 3 }).run()
+          return
+        }
+        if (prefix === '**' && suffix === '**') {
+          if (editor.state.selection.empty && fallback) {
+            chain
+              .insertContent({ type: 'text', text: fallback, marks: [{ type: 'bold' }] })
+              .run()
+          } else {
+            chain.toggleBold().run()
+          }
+          return
+        }
+        if (prefix === '*' && suffix === '*') {
+          if (editor.state.selection.empty && fallback) {
+            chain
+              .insertContent({ type: 'text', text: fallback, marks: [{ type: 'italic' }] })
+              .run()
+          } else {
+            chain.toggleItalic().run()
+          }
+          return
+        }
+        if (prefix === '- ') {
+          chain.toggleBulletList().run()
+          return
+        }
+        if (prefix === '- [ ] ') {
+          chain.toggleTaskList().run()
+          return
+        }
+        if (prefix === '> ') {
+          chain.toggleBlockquote().run()
+          return
+        }
+        // Fallback plain text insertion
+        const { from, to } = editor.state.selection
+        const selected = editor.state.doc.textBetween(from, to, ' ') || fallback
+        chain.insertContent(`${prefix}${selected}${suffix}`).run()
+      },
+      [editor],
+    )
 
     useImperativeHandle(ref, () => ({
-      focus: () => textareaRef.current?.focus(),
+      focus: () => editor?.commands.focus(),
       openFormulaModal: openFormulaModalFromCursor,
       openSymbolPicker: openSymbolPickerManual,
       insertFormat,
     }))
 
-    const applySymbolSelection = (item: MathSymbolItem) => {
-      const el = textareaRef.current
-      const cursor = el?.selectionStart ?? value.length
-      const start = slash?.triggerIndex !== null && slash?.triggerIndex !== undefined
-        ? slash.triggerIndex
-        : cursor
-      const end = cursor
+    const applySymbolSelection = useCallback(
+      (item: MathSymbolItem) => {
+        if (!editor || editor.isDestroyed) return
+        const curSlash = slashRef.current
+        const { from } = editor.state.selection
+        const deleteFrom =
+          curSlash && curSlash.triggerFrom !== null ? Math.min(curSlash.triggerFrom, from) : from
 
-      const insideMath = isCursorInsideMath(value, start)
-      const wrapped = insideMath
-        ? item.latex
-        : item.display
-          ? `\n$$\n${item.latex}\n$$\n`
-          : `$${item.latex}$`
+        const chain = editor.chain().focus()
+        if (deleteFrom < from) {
+          chain.deleteRange({ from: deleteFrom, to: from })
+        }
 
-      const next = value.slice(0, start) + wrapped + value.slice(end)
-      onChange(next)
-      recordRecentSymbolId(item.id)
-      setRecentIds(loadRecentSymbolIds())
-      setSlash(null)
+        if (item.display) {
+          chain
+            .insertContent([{ type: 'mathBlock', attrs: { latex: item.latex } }, { type: 'paragraph' }])
+            .run()
+        } else {
+          chain
+            .insertContent([
+              { type: 'mathInline', attrs: { latex: item.latex } },
+              { type: 'text', text: ' ' },
+            ])
+            .run()
+        }
 
-      setTimeout(() => {
-        if (!el) return
-        el.focus()
-        const nextPos = start + wrapped.length
-        el.setSelectionRange(nextPos, nextPos)
-      }, 0)
-    }
+        recordRecentSymbolId(item.id)
+        setRecentIds(loadRecentSymbolIds())
+        setSlash(null)
+      },
+      [editor],
+    )
+
+    applySymbolRef.current = applySymbolSelection
 
     const handleFormulaConfirm = (latex: string, display: boolean, withPlot = false) => {
-      const el = textareaRef.current
-      const range = formulaModal.replaceRange ?? {
-        start: el?.selectionStart ?? value.length,
-        end: el?.selectionEnd ?? value.length,
-      }
-      const formulaBlock = display ? `\n$$\n${latex}\n$$\n` : `$${latex}$`
-      const wrapped = withPlot ? `${formulaBlock}\n\`\`\`plot\n${latex}\n\`\`\`\n` : formulaBlock
-      const next = value.slice(0, range.start) + wrapped + value.slice(range.end)
-      onChange(next)
       setFormulaModal((prev) => ({ ...prev, open: false }))
+      if (!editor || editor.isDestroyed) return
 
-      requestAnimationFrame(() => {
-        const target = textareaRef.current
-        if (!target) return
-        target.focus()
-        const nextPos = range.start + wrapped.length
-        target.setSelectionRange(nextPos, nextPos)
-      })
-    }
-
-    const detectSlashTrigger = (text: string, cursor: number) => {
-      // Look backward up to 24 chars on the current line for a `/` trigger
-      const lineStart = text.lastIndexOf('\n', cursor - 1) + 1
-      const beforeCursor = text.slice(lineStart, cursor)
-      // Match `/` at line start or preceded by whitespace/punctuation (avoid http:// or paths)
-      const match = beforeCursor.match(/(?:^|[\s(（【,，;；])(\/([^\s/]{0,20}))$/)
-      if (match) {
-        const slashToken = match[1]
-        const query = match[2] || ''
-        const triggerIndex = cursor - slashToken.length
-        setSlash({ triggerIndex, query })
-      } else {
-        setSlash((curr) => (curr && curr.triggerIndex !== null ? null : curr))
-      }
-    }
-
-    const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const nextVal = e.target.value
-      const cursor = e.target.selectionStart
-      onChange(nextVal)
-      detectSlashTrigger(nextVal, cursor)
-    }
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      // Ctrl+M / Cmd+M opens the visual WYSIWYG MathLive formula editor
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm') {
-        e.preventDefault()
-        setSlash(null)
-        openFormulaModalFromCursor()
+      const cleanLatex = latex.trim()
+      if (!cleanLatex) {
+        requestAnimationFrame(() => editor.commands.focus())
         return
       }
 
-      // Keyboard navigation when slash popup is open
-      if (slash && slash.triggerIndex !== null) {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault()
-          setHighlightIdx((i) => (pickerItems.length > 0 ? (i + 1) % pickerItems.length : 0))
-          return
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault()
-          setHighlightIdx((i) =>
-            pickerItems.length > 0 ? (i - 1 + pickerItems.length) % pickerItems.length : 0,
-          )
-          return
-        }
-        if ((e.key === 'Enter' || e.key === 'Tab') && pickerItems[highlightIdx]) {
-          e.preventDefault()
-          applySymbolSelection(pickerItems[highlightIdx])
-          return
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          e.stopPropagation()
-          setSlash(null)
+      const editing = formulaModal.editingNode
+      if (editing) {
+        const existingNode = editor.state.doc.nodeAt(editing.pos)
+        if (existingNode) {
+          // Simple in-place update when display mode didn't change and no new plot added
+          if (editing.display === display && !withPlot) {
+            const tr = editor.state.tr.setNodeMarkup(editing.pos, undefined, { latex: cleanLatex })
+            editor.view.dispatch(tr)
+            requestAnimationFrame(() => editor.commands.focus())
+            return
+          }
+          // Replace node with updated block/inline + optional plot
+          const nodesToInsert = display
+            ? withPlot
+              ? [
+                  { type: 'mathBlock', attrs: { latex: cleanLatex } },
+                  { type: 'plotBlock', attrs: { expression: cleanLatex } },
+                  { type: 'paragraph' },
+                ]
+              : [{ type: 'mathBlock', attrs: { latex: cleanLatex } }, { type: 'paragraph' }]
+            : [
+                { type: 'mathInline', attrs: { latex: cleanLatex } },
+                { type: 'text', text: ' ' },
+              ]
+          editor
+            .chain()
+            .focus()
+            .deleteRange({ from: editing.pos, to: editing.pos + existingNode.nodeSize })
+            .insertContentAt(editing.pos, nodesToInsert)
+            .run()
           return
         }
       }
 
-      // Auto-shorthand replacement: `;code` + Space -> crisp LaTeX symbol
-      if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const el = textareaRef.current
-        if (!el) return
-        const cursor = el.selectionStart
-        if (cursor === el.selectionEnd) {
-          const lineStart = value.lastIndexOf('\n', cursor - 1) + 1
-          const before = value.slice(lineStart, cursor)
-          const match = before.match(/(;[A-Za-z<>=\-.!~+]+)$/)
-          if (match) {
-            const token = match[1]
-            const replacementLatex = SHORTHAND_MAP[token]
-            if (replacementLatex) {
-              e.preventDefault()
-              const tokenStart = cursor - token.length
-              const insideMath = isCursorInsideMath(value, tokenStart)
-              const inserted = insideMath ? `${replacementLatex} ` : `$${replacementLatex}$ `
-              const next = value.slice(0, tokenStart) + inserted + value.slice(cursor)
-              onChange(next)
-              setSlash(null)
-              setTimeout(() => {
-                el.focus()
-                const pos = tokenStart + inserted.length
-                el.setSelectionRange(pos, pos)
-              }, 0)
-              return
-            }
-          }
-        }
+      // Insert brand-new rendered formula at saved cursor range
+      const range = formulaModal.insertRange ?? {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
       }
+      const docSize = editor.state.doc.content.size
+      const safeFrom = Math.max(0, Math.min(range.from, docSize))
+      const safeTo = Math.max(safeFrom, Math.min(range.to, docSize))
+
+      const nodesToInsert =
+        display || withPlot
+          ? withPlot
+            ? [
+                { type: 'mathBlock', attrs: { latex: cleanLatex } },
+                { type: 'plotBlock', attrs: { expression: cleanLatex } },
+                { type: 'paragraph' },
+              ]
+            : [{ type: 'mathBlock', attrs: { latex: cleanLatex } }, { type: 'paragraph' }]
+          : [
+              { type: 'mathInline', attrs: { latex: cleanLatex } },
+              { type: 'text', text: ' ' },
+            ]
+
+      requestAnimationFrame(() => {
+        if (!editor || editor.isDestroyed) return
+        const chain = editor.chain().focus()
+        if (safeTo > safeFrom) {
+          chain.deleteRange({ from: safeFrom, to: safeTo })
+        }
+        chain.insertContentAt(safeFrom, nodesToInsert).run()
+      })
     }
 
-    const showPreviewStrip = showInlineMathPreview && hasMathExpression(value)
+    const minHeightStyle = rows ? { minHeight: `${Math.max(72, rows * 26)}px` } : undefined
 
     return (
       <div className={`relative flex flex-col ${containerClassName}`}>
-        <textarea
-          ref={textareaRef}
-          autoFocus={autoFocus}
-          rows={rows}
-          value={value}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          onClick={(e) => detectSlashTrigger(value, e.currentTarget.selectionStart)}
-          placeholder={placeholder}
-          className={className}
-        />
+        <div
+          style={minHeightStyle}
+          onClick={(e) => {
+            // Clicking empty space below content focuses editor cleanly at end
+            if (e.target === e.currentTarget && editor && !editor.isDestroyed) {
+              editor.commands.focus('end')
+            }
+          }}
+          className={`qs-rich-editor cursor-text overflow-y-auto ${className}`}
+        >
+          <MathWidgetErrorBoundary>
+            <EditorContent editor={editor} className="min-h-full" />
+          </MathWidgetErrorBoundary>
+        </div>
 
         {/* Slash / Symbol Fuzzy-Search Floating Picker */}
         {slash && (
@@ -371,13 +636,13 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
             }`}
           >
             <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-[#0d1016] px-2.5 py-2">
-              {slash.triggerIndex === null ? (
+              {slash.triggerFrom === null ? (
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
                   <input
                     ref={manualSearchRef}
                     value={slash.query}
-                    onChange={(e) => setSlash({ triggerIndex: null, query: e.target.value })}
+                    onChange={(e) => setSlash({ triggerFrom: null, query: e.target.value })}
                     onKeyDown={(e) => {
                       if (e.key === 'ArrowDown') {
                         e.preventDefault()
@@ -397,7 +662,7 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
                       } else if (e.key === 'Escape') {
                         e.preventDefault()
                         setSlash(null)
-                        textareaRef.current?.focus()
+                        editor?.commands.focus()
                       }
                     }}
                     placeholder="中文 / 拼音 / 英文搜符号（如：积分、极限、属于、alpha）..."
@@ -484,29 +749,6 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
           </div>
         )}
 
-        {/* Compact Live KaTeX Preview Strip (for annotations & compact editors) */}
-        {showPreviewStrip && (
-          <div className="mt-2 flex max-h-[45%] shrink-0 flex-col overflow-hidden rounded-lg border border-zinc-800/90 bg-zinc-950/85">
-            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800/70 px-2.5 py-1">
-              <span className="text-[10px] font-medium text-zinc-500">LaTeX 实时预览</span>
-              <button
-                type="button"
-                onClick={() => setPreviewCollapsed((v) => !v)}
-                className="text-[10px] text-zinc-400 transition hover:text-zinc-200"
-              >
-                {previewCollapsed ? '展开' : '收起'}
-              </button>
-            </div>
-            {!previewCollapsed && (
-              <div className="max-h-44 overflow-y-auto px-2.5 py-2">
-                <MathWidgetErrorBoundary>
-                  <MarkdownMathView content={value} compact />
-                </MathWidgetErrorBoundary>
-              </div>
-            )}
-          </div>
-        )}
-
         {/* Visual WYSIWYG MathLive Equation Modal (lazy-loaded on demand) */}
         {formulaModal.open && (
           <MathWidgetErrorBoundary
@@ -522,7 +764,7 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
                 onClose={() => {
                   setFormulaModal((prev) => ({ ...prev, open: false }))
                   requestAnimationFrame(() => {
-                    textareaRef.current?.focus()
+                    editor?.commands.focus()
                   })
                 }}
               />

@@ -6,10 +6,8 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
-  Columns2,
   Download,
   Edit2,
-  Eye,
   FileCode2,
   FileOutput,
   FilePlus2,
@@ -48,7 +46,6 @@ import { exportNoteAsPdf } from '../lib/convertToPdf'
 import { saveExportFile } from '../lib/export'
 import { BUILTIN_DISCIPLINE_GLOSSARY, COURSE_DISCIPLINES, getDisciplineMeta } from '../lib/glossary'
 import { HIGHLIGHT_COLORS } from '../lib/storage'
-import { MarkdownMathView } from './MarkdownMathView'
 import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 import type {
   AppSettings,
@@ -180,7 +177,7 @@ export function LibraryView({
   const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null)
   const [renamingNoteTitle, setRenamingNoteTitle] = useState('')
   const [movingNoteId, setMovingNoteId] = useState<string | null>(null)
-  const [noteViewMode, setNoteViewMode] = useState<'edit' | 'split' | 'preview'>('split')
+  const [noteViewMode, setNoteViewMode] = useState<'rich' | 'source'>('rich')
   const noteEditorRef = useRef<MathTextareaHandle>(null)
 
   // Subfolder inline creation / rename
@@ -1466,7 +1463,7 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => {
-                        if (noteViewMode === 'preview') setNoteViewMode('split')
+                        if (noteViewMode === 'source') setNoteViewMode('rich')
                         setTimeout(() => noteEditorRef.current?.openFormulaModal(), 0)
                       }}
                       className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20"
@@ -1478,7 +1475,7 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => {
-                        if (noteViewMode === 'preview') setNoteViewMode('split')
+                        if (noteViewMode === 'source') setNoteViewMode('rich')
                         setTimeout(() => noteEditorRef.current?.openSymbolPicker(), 0)
                       }}
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
@@ -1492,39 +1489,28 @@ export function LibraryView({
                     <div className="flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
                       <button
                         type="button"
-                        onClick={() => setNoteViewMode('edit')}
+                        onClick={() => setNoteViewMode('rich')}
                         className={`rounded px-2 py-0.5 font-medium transition ${
-                          noteViewMode === 'edit'
+                          noteViewMode === 'rich'
                             ? 'bg-zinc-800 text-zinc-100'
                             : 'text-zinc-400 hover:text-zinc-200'
                         }`}
+                        title="所见即所得，插入公式直接原位渲染"
                       >
-                        编辑
+                        文档
                       </button>
                       <button
                         type="button"
-                        onClick={() => setNoteViewMode('split')}
+                        onClick={() => setNoteViewMode('source')}
                         className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
-                          noteViewMode === 'split'
+                          noteViewMode === 'source'
                             ? 'bg-zinc-800 text-zinc-100'
                             : 'text-zinc-400 hover:text-zinc-200'
                         }`}
-                        title="左侧输入，右侧实时渲染规整 LaTeX 排版"
+                        title="查看或直接编辑 Markdown / LaTeX 源码"
                       >
-                        <Columns2 className="h-3 w-3" />
-                        分栏
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setNoteViewMode('preview')}
-                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
-                          noteViewMode === 'preview'
-                            ? 'bg-zinc-800 text-zinc-100'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        <Eye className="h-3 w-3" />
-                        预览
+                        <FileCode2 className="h-3 w-3" />
+                        源码
                       </button>
                     </div>
 
@@ -1542,28 +1528,25 @@ export function LibraryView({
                   </div>
                 </div>
 
-                {/* Split Markdown+LaTeX Editor & Live KaTeX Preview + Optional Sketch */}
+                {/* WYSIWYG Rich Document Editor (with optional raw Markdown source view) + Optional Sketch */}
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                  {noteViewMode !== 'preview' && (
+                  {noteViewMode === 'rich' ? (
                     <MathEnhancedTextarea
                       ref={noteEditorRef}
                       value={activeNote.content}
                       onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
                       pickerPlacement="inset-top"
-                      placeholder="开始写笔记（输 / 搜符号，Ctrl+M 插公式）"
-                      containerClassName={`min-h-0 flex-1 ${
-                        noteViewMode === 'split' ? 'border-r border-zinc-800/80' : ''
-                      }`}
-                      className="h-full flex-1 resize-none bg-[#0c0e12] px-7 py-6 font-sans text-sm leading-7 text-zinc-200 placeholder-zinc-600 outline-none"
+                      placeholder="开始写笔记（输 / 搜符号，Ctrl+M 插公式，点击公式可直接修改）"
+                      containerClassName="min-h-0 flex-1"
+                      className="h-full flex-1 bg-[#0c0e12] px-8 py-6 font-sans text-sm text-zinc-200"
                     />
-                  )}
-                  {noteViewMode !== 'edit' && (
-                    <div className="min-h-0 flex-1 overflow-y-auto bg-[#0b0d12] px-8 py-6">
-                      <MarkdownMathView
-                        content={activeNote.content}
-                        emptyText="预览区"
-                      />
-                    </div>
+                  ) : (
+                    <textarea
+                      value={activeNote.content}
+                      onChange={(e) => onUpdateNote(activeNote.id, { content: e.target.value })}
+                      placeholder="Markdown / LaTeX 源码"
+                      className="h-full flex-1 resize-none bg-[#0b0d12] px-8 py-6 font-mono text-xs leading-7 text-zinc-300 placeholder-zinc-600 outline-none"
+                    />
                   )}
                   {activeNote.sketchDataUrl && (
                     <aside className="flex w-64 shrink-0 flex-col border-l border-zinc-800/80 bg-[#0f1218] p-4">

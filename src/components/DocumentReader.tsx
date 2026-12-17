@@ -1869,16 +1869,16 @@ export function DocumentReader({
           <MathEnhancedTextarea
             ref={annEditorRef}
             autoFocus
+            compact
             rows={3}
             value={annotationPopover.comment}
             onChange={(next) =>
               setAnnotationPopover((prev) => (prev ? { ...prev, comment: next } : null))
             }
-            showInlineMathPreview
             pickerPlacement="top"
-            placeholder="输入注释内容（支持 / 搜符号、;a 空格、Ctrl+M 公式盒，留空仅保留高亮）..."
+            placeholder="输入注释内容（输 / 搜符号、;a 空格、Ctrl+M 公式盒，留空仅保留高亮）..."
             containerClassName="mt-2"
-            className="w-full resize-none rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-xs leading-relaxed text-white placeholder-slate-500 outline-none focus:border-indigo-500"
+            className="max-h-44 w-full rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-xs leading-relaxed text-white focus-within:border-indigo-500"
           />
 
           <div className="mt-3 flex items-center justify-between gap-2">

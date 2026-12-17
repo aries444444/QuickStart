@@ -6,7 +6,6 @@ import {
   CheckSquare,
   Download,
   Eraser,
-  Eye,
   FolderOpen,
   Grid,
   Heading2,
@@ -32,7 +31,6 @@ import {
 } from 'lucide-react'
 import { saveExportFile } from '../lib/export'
 import type { AppSettings, CourseFolder, CourseNote } from '../types'
-import { MarkdownMathView } from './MarkdownMathView'
 import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
 
 type PadTab = 'text' | 'draw'
@@ -123,7 +121,6 @@ export function FloatingNotePad({
   } | null>(null)
 
   const textEditorRef = useRef<MathTextareaHandle>(null)
-  const [textPreview, setTextPreview] = useState(false)
 
   // Drawing canvas state
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -329,10 +326,9 @@ export function FloatingNotePad({
     setTab('text')
   }
 
-  // Rich text markdown insertion helper
+  // Rich text WYSIWYG formatting helper
   const insertFormat = (prefix: string, suffix = '', placeholder = '') => {
-    if (textPreview) setTextPreview(false)
-    setTimeout(() => textEditorRef.current?.insertFormat(prefix, suffix, placeholder), 0)
+    textEditorRef.current?.insertFormat(prefix, suffix, placeholder)
   }
 
   // Pointer coordinates normalized to internal canvas resolution
@@ -912,10 +908,7 @@ export function FloatingNotePad({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (textPreview) setTextPreview(false)
-                      setTimeout(() => textEditorRef.current?.openFormulaModal(), 0)
-                    }}
+                    onClick={() => textEditorRef.current?.openFormulaModal()}
                     className="inline-flex items-center gap-0.5 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-1 text-[10px] font-medium text-sky-300 hover:bg-sky-500/20"
                     title="可视化 LaTeX 公式盒 (Ctrl+M)"
                   >
@@ -924,10 +917,7 @@ export function FloatingNotePad({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (textPreview) setTextPreview(false)
-                      setTimeout(() => textEditorRef.current?.openSymbolPicker(), 0)
-                    }}
+                    onClick={() => textEditorRef.current?.openSymbolPicker()}
                     className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-[10px] font-medium text-zinc-300 hover:border-zinc-700 hover:text-white"
                     title="中文/英文搜索符号（也可直接敲 /）"
                   >
@@ -936,19 +926,6 @@ export function FloatingNotePad({
                 </div>
 
                 <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setTextPreview((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-medium transition ${
-                      textPreview
-                        ? 'bg-zinc-700 text-white'
-                        : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-                    }`}
-                    title="切换 LaTeX 实时排版预览"
-                  >
-                    <Eye className="h-3 w-3" />
-                    {textPreview ? '编辑' : '预览'}
-                  </button>
                   <button
                     type="button"
                     onClick={handleExportTextMd}
@@ -972,26 +949,16 @@ export function FloatingNotePad({
                 </div>
               </div>
 
-              {textPreview ? (
-                <div className="flex-1 overflow-y-auto p-4">
-                  <MarkdownMathView
-                    content={activeNote.content}
-                    compact
-                    emptyText="暂无内容，点右上角「编辑」继续记录"
-                  />
-                </div>
-              ) : (
-                <MathEnhancedTextarea
-                  ref={textEditorRef}
-                  value={activeNote.content}
-                  onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
-                  pickerPlacement="inset-top"
-                  showInlineMathPreview
-                  placeholder="随手记点什么（输 / 搜符号，Ctrl+M 插公式）"
-                  containerClassName="min-h-0 flex-1 overflow-hidden p-2.5"
-                  className="min-h-[120px] flex-1 resize-none bg-transparent p-1 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
-                />
-              )}
+              <MathEnhancedTextarea
+                ref={textEditorRef}
+                compact
+                value={activeNote.content}
+                onChange={(next) => onUpdateNote(activeNote.id, { content: next })}
+                pickerPlacement="inset-top"
+                placeholder="随手记点什么（输 / 搜符号，Ctrl+M 插公式，点击公式可直接修改）"
+                containerClassName="min-h-0 flex-1 overflow-hidden p-2.5"
+                className="min-h-0 flex-1 bg-transparent p-1 font-sans text-xs text-zinc-100"
+              />
             </div>
           ) : (
             /* Mode 2: Freehand Pen & Drawing Pad bound to this note */

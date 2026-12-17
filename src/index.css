@@ -175,6 +175,148 @@
   display: none;
 }
 
+/* Word-like WYSIWYG Rich Note Editor with Inline KaTeX Formulas */
+.qs-rich-editor {
+  display: flex;
+  flex-direction: column;
+}
+.qs-rich-editor > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.qs-rich-prosemirror {
+  flex: 1;
+  min-height: 100%;
+  color: #e4e4e7;
+  line-height: 1.8;
+  word-break: break-word;
+}
+.qs-rich-prosemirror.qs-rich-compact {
+  line-height: 1.65;
+}
+.qs-rich-prosemirror p {
+  margin-bottom: 0.45rem;
+}
+.qs-rich-prosemirror p:last-child {
+  margin-bottom: 0;
+}
+.qs-rich-prosemirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #52525b;
+  pointer-events: none;
+  height: 0;
+}
+.qs-rich-prosemirror h1 {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: #fafafa;
+  margin-top: 0.9rem;
+  margin-bottom: 0.55rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgba(63, 63, 70, 0.7);
+}
+.qs-rich-prosemirror h2 {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: #f4f4f5;
+  margin-top: 0.8rem;
+  margin-bottom: 0.4rem;
+}
+.qs-rich-prosemirror h3 {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #e4e4e7;
+  margin-top: 0.65rem;
+  margin-bottom: 0.3rem;
+}
+.qs-rich-prosemirror.qs-rich-compact h1,
+.qs-rich-prosemirror.qs-rich-compact h2,
+.qs-rich-prosemirror.qs-rich-compact h3 {
+  font-size: 0.92rem;
+  margin-top: 0.45rem;
+  margin-bottom: 0.25rem;
+}
+.qs-rich-prosemirror ul {
+  list-style-type: disc;
+  padding-left: 1.35rem;
+  margin-bottom: 0.5rem;
+}
+.qs-rich-prosemirror ol {
+  list-style-type: decimal;
+  padding-left: 1.35rem;
+  margin-bottom: 0.5rem;
+}
+.qs-rich-prosemirror li {
+  margin-bottom: 0.2rem;
+}
+.qs-rich-prosemirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+.qs-rich-prosemirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.qs-rich-prosemirror ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.28rem;
+  user-select: none;
+}
+.qs-rich-prosemirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+.qs-rich-prosemirror ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+.qs-rich-prosemirror ul[data-type="taskList"] li[data-checked="true"] > div {
+  text-decoration: line-through;
+  color: #71717a;
+}
+.qs-rich-prosemirror blockquote {
+  border-left: 3px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.06);
+  color: #a1a1aa;
+  margin: 0.5rem 0;
+  padding: 0.3rem 0.75rem;
+  border-radius: 0 0.45rem 0.45rem 0;
+}
+.qs-rich-prosemirror code {
+  background: rgba(39, 39, 42, 0.9);
+  border: 1px solid rgba(82, 82, 91, 0.45);
+  border-radius: 0.3rem;
+  padding: 0.05rem 0.3rem;
+  font-size: 0.88em;
+  color: #93c5fd;
+}
+.qs-rich-prosemirror pre {
+  background: #090b10;
+  border: 1px solid rgba(63, 63, 70, 0.7);
+  border-radius: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  margin: 0.55rem 0;
+  overflow-x: auto;
+}
+.qs-rich-prosemirror pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #e4e4e7;
+}
+.qs-rich-prosemirror hr {
+  border-color: rgba(63, 63, 70, 0.7);
+  margin: 0.85rem 0;
+}
+.qs-inline-math-chip .katex {
+  font-size: 1.04em;
+}
+.qs-rich-prosemirror .ProseMirror-gapcursor:after {
+  border-top-color: #38bdf8;
+}
+
 /* PDF.js Selectable Text Layer Overlay */
 .qs-text-layer {
   position: absolute;
