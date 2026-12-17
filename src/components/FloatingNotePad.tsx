@@ -170,9 +170,17 @@ export function FloatingNotePad({
     setCanRedo(false)
   }, [selectedNoteId])
 
-  // Global mouse listeners for dragging & resizing the floating window
+  // Global mouse listeners for dragging & resizing the floating window (with blur / released-button guards)
   useEffect(() => {
+    const clearDrag = () => {
+      dragRef.current = null
+      resizeRef.current = null
+    }
     const onMove = (e: MouseEvent) => {
+      if ((dragRef.current || resizeRef.current) && e.buttons === 0) {
+        clearDrag()
+        return
+      }
       if (dragRef.current) {
         const dx = e.clientX - dragRef.current.startX
         const dy = e.clientY - dragRef.current.startY
@@ -188,15 +196,13 @@ export function FloatingNotePad({
         })
       }
     }
-    const onUp = () => {
-      dragRef.current = null
-      resizeRef.current = null
-    }
     window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    window.addEventListener('mouseup', clearDrag)
+    window.addEventListener('blur', clearDrag)
     return () => {
       window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('mouseup', clearDrag)
+      window.removeEventListener('blur', clearDrag)
     }
   }, [])
 
@@ -1130,6 +1136,7 @@ export function FloatingNotePad({
                   onPointerMove={handleCanvasPointerMove}
                   onPointerUp={handleCanvasPointerUp}
                   onPointerCancel={handleCanvasPointerUp}
+                  onLostPointerCapture={handleCanvasPointerUp}
                   className={`h-full w-full touch-none ${
                     drawTool === 'eraser' ? 'cursor-cell' : 'cursor-crosshair'
                   }`}

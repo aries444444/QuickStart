@@ -63,6 +63,16 @@ export function MarkdownMathView({
     return extractPlottableFormulasFromMarkdown(content).filter((f) => !inlinePlotSet.has(f))
   }, [content, inlinePlotSet])
 
+  const renderedSegments = useMemo(
+    () =>
+      segments.map((seg) =>
+        seg.type === 'plot'
+          ? seg
+          : { type: 'markdown' as const, html: renderMarkdownWithMath(seg.text) },
+      ),
+    [segments],
+  )
+
   const toggleFormulaPlot = (expr: string) => {
     setExpandedPlots((prev) => {
       const next = new Set(prev)
@@ -80,14 +90,14 @@ export function MarkdownMathView({
 
   return (
     <div className={`space-y-3 ${className}`}>
-      {segments.map((seg, idx) =>
+      {renderedSegments.map((seg, idx) =>
         seg.type === 'plot' ? (
           <FormulaPlotCard key={`plot-${idx}`} expression={seg.expr} compact={compact} />
         ) : (
           <div
             key={`md-${idx}`}
             className={`qs-prose ${compact ? 'qs-prose-compact' : ''}`}
-            dangerouslySetInnerHTML={{ __html: renderMarkdownWithMath(seg.text) }}
+            dangerouslySetInnerHTML={{ __html: seg.html }}
           />
         ),
       )}

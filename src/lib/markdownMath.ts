@@ -1,11 +1,6 @@
 import katex from 'katex'
 import { marked } from 'marked'
 
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-})
-
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -14,6 +9,24 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 }
+
+const safeRenderer = new marked.Renderer()
+// Escape raw user HTML so pasted <style> / <div style="position:fixed"> / <script> can never inject CSS, overlays, or XSS
+safeRenderer.html = ({ text }) => escapeHtml(text)
+safeRenderer.link = ({ href, title, tokens }) => {
+  const safeHref =
+    href && /^(?:https?:|mailto:|#)/i.test(href.trim()) ? escapeHtml(href.trim()) : ''
+  const label = safeRenderer.parser.parseInline(tokens)
+  if (!safeHref) return label
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
+  return `<a href="${safeHref}"${titleAttr} target="_blank" rel="noopener noreferrer">${label}</a>`
+}
+
+marked.setOptions({
+  breaks: true,
+  gfm: true,
+  renderer: safeRenderer,
+})
 
 /** Render a standalone LaTeX snippet to HTML using KaTeX safely */
 export function renderKatexString(latex: string, displayMode = false): string {
@@ -66,15 +79,10 @@ export function renderMarkdownWithMath(source: string): string {
     return codePlaceholders[Number(idxStr)] ?? ''
   })
 
-  // 5. Render Markdown
+  // 5. Render Markdown (raw user HTML is escaped by safeRenderer; zero backtracking regex sanitization)
   let html = marked.parse(protectedText, { async: false }) as string
 
-  // 6. Sanitize dangerous script/iframe/event-handler tags minimally
-  html = html
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
-
-  // 7. Restore KaTeX HTML placeholders
+  // 6. Restore trusted KaTeX HTML placeholders
   html = html.replace(/@@QSMATH_(\d+)@@/g, (_, idxStr: string) => {
     return mathPlaceholders[Number(idxStr)] ?? ''
   })

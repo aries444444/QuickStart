@@ -312,11 +312,19 @@ export function DocumentReader({
     origY: number
   } | null>(null)
 
-  // Drag handler for both Translate popover and Annotation popover
+  // Drag handler for both Translate popover and Annotation popover (with blur / released-button guards)
   useEffect(() => {
+    const clearDrag = () => {
+      popoverDragRef.current = null
+      setDragBox(null)
+    }
     const onMove = (e: MouseEvent) => {
       const drag = popoverDragRef.current
       if (!drag) return
+      if (e.buttons === 0) {
+        popoverDragRef.current = null
+        return
+      }
       const dx = e.clientX - drag.startX
       const dy = e.clientY - drag.startY
       const nextX = Math.max(8, Math.min(drag.origX + dx, window.innerWidth - 140))
@@ -327,14 +335,13 @@ export function DocumentReader({
         setAnnotationPopover((prev) => (prev ? { ...prev, x: nextX, y: nextY } : null))
       }
     }
-    const onUp = () => {
-      popoverDragRef.current = null
-    }
     window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    window.addEventListener('mouseup', clearDrag)
+    window.addEventListener('blur', clearDrag)
     return () => {
       window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('mouseup', clearDrag)
+      window.removeEventListener('blur', clearDrag)
     }
   }, [])
 
@@ -350,8 +357,9 @@ export function DocumentReader({
       .sort((a, b) => a.pageNumber - b.pageNumber)
   }, [annotations, sidebarScope, pageNumber, colorFilter])
 
-  // Escape closes popovers or returns to browse mode
+  // Escape closes popovers or returns to browse mode (active tab only)
   useEffect(() => {
+    if (!isActive) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (annotationPopover) setAnnotationPopover(null)
@@ -361,7 +369,7 @@ export function DocumentReader({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [annotationPopover, translatePopover, tool])
+  }, [isActive, annotationPopover, translatePopover, tool])
 
   const latestReadingRef = useRef({
     docId: activeDoc.id,
@@ -1770,8 +1778,11 @@ export function DocumentReader({
       {/* Floating Annotation Create / Edit / Recolor Popover (Draggable) */}
       {annotationPopover && (
         <div
-          style={{ left: annotationPopover.x, top: annotationPopover.y }}
-          className="fixed z-50 w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-700 bg-slate-950/95 p-4 shadow-2xl shadow-black/85 backdrop-blur-xl"
+          style={{
+            left: annotationPopover.x,
+            top: Math.min(annotationPopover.y, Math.max(16, window.innerHeight - 360)),
+          }}
+          className="fixed z-50 max-h-[85vh] w-[360px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-950/95 p-4 shadow-2xl shadow-black/85 backdrop-blur-xl"
         >
           <div
             onMouseDown={(e) => {

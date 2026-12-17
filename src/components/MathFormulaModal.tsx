@@ -65,6 +65,7 @@ export function MathFormulaModal({
     mf.mathVirtualKeyboardPolicy = 'manual'
     mf.smartFence = true
     mf.smartSuperscript = true
+    mf.menuItems = []
     mf.className = 'qs-mathfield'
 
     const handleInput = () => {
@@ -77,7 +78,6 @@ export function MathFormulaModal({
         e.stopPropagation()
         onCloseRef.current()
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
-        // Only intercept plain Enter if mathlive menu/popover isn't open
         if (mf.value.trim()) {
           e.preventDefault()
           e.stopPropagation()
@@ -86,9 +86,19 @@ export function MathFormulaModal({
       }
     }
 
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onCloseRef.current()
+      }
+    }
+
     mf.addEventListener('input', handleInput)
     mf.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleWindowKeyDown, true)
     container.appendChild(mf)
+    mf.menuItems = []
     mfRef.current = mf
 
     // Focus visual mathfield immediately
@@ -97,15 +107,23 @@ export function MathFormulaModal({
     })
 
     return () => {
+      window.removeEventListener('keydown', handleWindowKeyDown, true)
       mf.removeEventListener('input', handleInput)
       mf.removeEventListener('keydown', handleKeyDown)
       try {
         mf.blur()
+      } catch {
+        // ignore blur errors
+      }
+      try {
         const vkb = (window as unknown as { mathVirtualKeyboard?: { hide?: () => void } })
           .mathVirtualKeyboard
         vkb?.hide?.()
       } catch {
-        // ignore teardown errors
+        // ignore virtual keyboard errors
+      }
+      if (document.body.style.overflow === 'hidden') {
+        document.body.style.overflow = ''
       }
       mfRef.current = null
       container.innerHTML = ''
@@ -142,10 +160,10 @@ export function MathFormulaModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-[#11141b] shadow-2xl shadow-black/80"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-[#11141b] shadow-2xl shadow-black/80"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 bg-[#0d1016] px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 bg-[#0d1016] px-4 py-3">
           <div className="flex items-center gap-2">
             <div className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-500/15 text-sky-300">
               <Sigma className="h-3.5 w-3.5" />
@@ -199,6 +217,8 @@ export function MathFormulaModal({
           </div>
         </div>
 
+        {/* Scrollable Modal Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Visual WYSIWYG MathLive Field */}
         <div className="space-y-2.5 p-4">
           <div
@@ -294,9 +314,10 @@ export function MathFormulaModal({
             ))}
           </div>
         </div>
+        </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-zinc-800 bg-[#0d1016] px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between border-t border-zinc-800 bg-[#0d1016] px-4 py-2.5">
           <span className="text-[11px] text-zinc-500">
             按 <kbd className="rounded bg-zinc-900 px-1 py-0.5 font-mono text-zinc-300">Enter</kbd>{' '}
             直接插入标准 LaTeX

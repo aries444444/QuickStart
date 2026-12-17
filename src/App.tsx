@@ -144,16 +144,27 @@ export function App() {
     setFloatingPadOpen(true)
   }, [])
 
-  // Global Alt+N hotkey to toggle Floating Quick-Note Pad
+  // Global Alt+N hotkey to toggle Floating Quick-Note Pad + clear stuck file-drag overlay
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         toggleFloatingPad()
+      } else if (e.key === 'Escape') {
+        setGlobalDragging(false)
       }
     }
+    const clearDrag = () => setGlobalDragging(false)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('blur', clearDrag)
+    window.addEventListener('dragend', clearDrag)
+    window.addEventListener('drop', clearDrag)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('blur', clearDrag)
+      window.removeEventListener('dragend', clearDrag)
+      window.removeEventListener('drop', clearDrag)
+    }
   }, [toggleFloatingPad])
 
   const [folders, setFolders] = useState<CourseFolder[]>(() => {
@@ -911,12 +922,9 @@ export function App() {
         }
       }}
     >
-      {/* Global Drag Overlay */}
+      {/* Global Drag Overlay (pointer-events-none so it can never block clicks if drag is cancelled) */}
       {globalDragging && (
-        <div
-          onDragLeave={() => setGlobalDragging(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/85 backdrop-blur-sm"
-        >
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/85 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-zinc-500 bg-zinc-900/95 px-10 py-8 text-center">
             <Upload className="h-7 w-7 text-zinc-200" />
             <p className="text-sm font-semibold text-white">

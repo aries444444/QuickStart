@@ -257,126 +257,198 @@ function tokenize(expr: string): Token[] | null {
 
 type AstNode = (varVal: number) => number
 
+const MAX_EXPR_LENGTH = 500
+const MAX_TOKENS = 256
+const MAX_AST_DEPTH = 32
+const MAX_CURVES_PER_PLOT = 8
+const MAX_COORD_MAGNITUDE = 1e6
+
+function stripTrailingDifferential(body: string): string {
+  // Linear-time removal of trailing `\, dx` / `dx` / `dt` / `du` (avoids quadratic regex backtracking)
+  const trimmed = body.trimEnd()
+  const match = trimmed.match(/d\s*[xtu]$/i)
+  if (!match || match.index === undefined) return trimmed
+  let cut = match.index
+  while (cut > 0) {
+    if (/\s/.test(trimmed[cut - 1])) {
+      cut--
+    } else if (cut >= 2 && trimmed[cut - 2] === '\\' && /[,;:]/.test(trimmed[cut - 1])) {
+      cut -= 2
+    } else {
+      break
+    }
+  }
+  return trimmed.slice(0, cut).trim()
+}
+
 function compileExpression(expr: string, varName: 'x' | 'theta'): AstNode | null {
+  if (!expr || expr.length > MAX_EXPR_LENGTH) return null
   const tokens = tokenize(expr)
-  if (!tokens || tokens.length === 0) return null
+  if (!tokens || tokens.length === 0 || tokens.length > MAX_TOKENS) return null
 
   let pos = 0
+  let depth = 0
   const peek = () => tokens[pos]
   const consume = () => tokens[pos++]
 
+  function enter(): boolean {
+    depth++
+    return depth <= MAX_AST_DEPTH
+  }
+  function leave() {
+    depth--
+  }
+
   function parseAdd(): AstNode | null {
-    let left: AstNode | null = parseMul()
-    if (!left) return null
-    while (peek()?.type === 'op' && (peek() as { value: string }).value.match(/^[+-]$/)) {
-      const op = (consume() as { type: 'op'; value: '+' | '-' }).value
-      const right: AstNode | null = parseMul()
-      if (!right) return null
-      const l: AstNode = left
-      const r: AstNode = right
-      left = op === '+' ? (v: number) => l(v) + r(v) : (v: number) => l(v) - r(v)
+    if (!enter()) return null
+    try {
+      const first: AstNode | null = parseMul()
+      if (!first) return null
+      const terms: Array<{ sign: 1 | -1; fn: AstNode }> = [{ sign: 1, fn: first }]
+      while (peek()?.type === 'op' && (peek() as { value: string }).value.match(/^[+-]$/)) {
+        const op = (consume() as { type: 'op'; value: '+' | '-' }).value
+        const right: AstNode | null = parseMul()
+        if (!right) return null
+        terms.push({ sign: op === '+' ? 1 : -1, fn: right })
+      }
+      if (terms.length === 1) return first
+      // Iterative evaluation avoids JS call-stack overflow on long sums
+      return (v: number) => {
+        let acc = 0
+        for (let i = 0; i < terms.length; i++) {
+          acc += terms[i].sign * terms[i].fn(v)
+        }
+        return acc
+      }
+    } finally {
+      leave()
     }
-    return left
   }
 
   function parseMul(): AstNode | null {
-    let left: AstNode | null = parseUnary()
-    if (!left) return null
-    while (peek()?.type === 'op' && (peek() as { value: string }).value.match(/^[*/]$/)) {
-      const op = (consume() as { type: 'op'; value: '*' | '/' }).value
-      const right: AstNode | null = parseUnary()
-      if (!right) return null
-      const l: AstNode = left
-      const r: AstNode = right
-      left = op === '*' ? (v: number) => l(v) * r(v) : (v: number) => l(v) / r(v)
+    if (!enter()) return null
+    try {
+      const first: AstNode | null = parseUnary()
+      if (!first) return null
+      const factors: Array<{ op: '*' | '/'; fn: AstNode }> = []
+      while (peek()?.type === 'op' && (peek() as { value: string }).value.match(/^[*/]$/)) {
+        const op = (consume() as { type: 'op'; value: '*' | '/' }).value
+        const right: AstNode | null = parseUnary()
+        if (!right) return null
+        factors.push({ op, fn: right })
+      }
+      if (factors.length === 0) return first
+      return (v: number) => {
+        let acc = first(v)
+        for (let i = 0; i < factors.length; i++) {
+          acc = factors[i].op === '*' ? acc * factors[i].fn(v) : acc / factors[i].fn(v)
+        }
+        return acc
+      }
+    } finally {
+      leave()
     }
-    return left
   }
 
   function parseUnary(): AstNode | null {
-    const tok = peek()
-    if (tok?.type === 'op' && (tok.value === '+' || tok.value === '-')) {
-      consume()
-      const inner = parseUnary()
-      if (!inner) return null
-      return tok.value === '-' ? (v) => -inner(v) : inner
+    if (!enter()) return null
+    try {
+      const tok = peek()
+      if (tok?.type === 'op' && (tok.value === '+' || tok.value === '-')) {
+        consume()
+        const inner = parseUnary()
+        if (!inner) return null
+        return tok.value === '-' ? (v) => -inner(v) : inner
+      }
+      return parsePow()
+    } finally {
+      leave()
     }
-    return parsePow()
   }
 
   function parsePow(): AstNode | null {
-    const base = parsePrimary()
-    if (!base) return null
-    if (peek()?.type === 'op' && (peek() as { value: string }).value === '^') {
-      consume()
-      const exp = parseUnary()
-      if (!exp) return null
-      return (v) => Math.pow(base(v), exp(v))
+    if (!enter()) return null
+    try {
+      const base = parsePrimary()
+      if (!base) return null
+      if (peek()?.type === 'op' && (peek() as { value: string }).value === '^') {
+        consume()
+        const exp = parseUnary()
+        if (!exp) return null
+        return (v) => Math.pow(base(v), exp(v))
+      }
+      return base
+    } finally {
+      leave()
     }
-    return base
   }
 
   function parsePrimary(): AstNode | null {
-    const tok = peek()
-    if (!tok) return null
+    if (!enter()) return null
+    try {
+      const tok = peek()
+      if (!tok) return null
 
-    if (tok.type === 'num') {
-      consume()
-      const val = tok.value
-      return () => val
-    }
-
-    if (tok.type === 'lparen') {
-      consume()
-      const inner = parseAdd()
-      if (!inner || peek()?.type !== 'rparen') return null
-      consume()
-      return inner
-    }
-
-    if (tok.type === 'bar') {
-      consume()
-      const inner = parseAdd()
-      if (!inner || peek()?.type !== 'bar') return null
-      consume()
-      return (v) => Math.abs(inner(v))
-    }
-
-    if (tok.type === 'ident') {
-      consume()
-      const name = tok.value
-      if (name === 'pi') return () => Math.PI
-      if (name === 'e') return () => Math.E
-      if (name === 'Infinity') return () => Infinity
-      if (name === varName || (varName === 'x' && (name === 't' || name === 'u'))) {
-        return (v) => v
+      if (tok.type === 'num') {
+        consume()
+        const val = tok.value
+        return () => val
       }
-      if (name in MATH_FUNCS) {
-        const fn = MATH_FUNCS[name]
-        if (peek()?.type === 'lparen') {
-          consume()
-          const arg1 = parseAdd()
-          if (!arg1) return null
-          let arg2: AstNode | null = null
-          if (peek()?.type === 'comma') {
-            consume()
-            arg2 = parseAdd()
-            if (!arg2) return null
-          }
-          if (peek()?.type !== 'rparen') return null
-          consume()
-          return arg2 ? (v) => fn(arg1(v), arg2(v)) : (v) => fn(arg1(v))
+
+      if (tok.type === 'lparen') {
+        consume()
+        const inner = parseAdd()
+        if (!inner || peek()?.type !== 'rparen') return null
+        consume()
+        return inner
+      }
+
+      if (tok.type === 'bar') {
+        consume()
+        const inner = parseAdd()
+        if (!inner || peek()?.type !== 'bar') return null
+        consume()
+        return (v) => Math.abs(inner(v))
+      }
+
+      if (tok.type === 'ident') {
+        consume()
+        const name = tok.value
+        if (name === 'pi') return () => Math.PI
+        if (name === 'e') return () => Math.E
+        if (name === 'Infinity') return () => Infinity
+        if (name === varName || (varName === 'x' && (name === 't' || name === 'u'))) {
+          return (v) => v
         }
-        // Allow shorthand like `sin x` or `cos 2x`
-        const arg = parsePow()
-        if (!arg) return null
-        return (v) => fn(arg(v))
+        if (name in MATH_FUNCS) {
+          const fn = MATH_FUNCS[name]
+          if (peek()?.type === 'lparen') {
+            consume()
+            const arg1 = parseAdd()
+            if (!arg1) return null
+            let arg2: AstNode | null = null
+            if (peek()?.type === 'comma') {
+              consume()
+              arg2 = parseAdd()
+              if (!arg2) return null
+            }
+            if (peek()?.type !== 'rparen') return null
+            consume()
+            return arg2 ? (v) => fn(arg1(v), arg2(v)) : (v) => fn(arg1(v))
+          }
+          // Allow shorthand like `sin x` or `cos 2x`
+          const arg = parsePow()
+          if (!arg) return null
+          return (v) => fn(arg(v))
+        }
+        // Unknown variable (e.g. arbitrary parameter a, b, c) — cannot plot directly without value
+        return null
       }
-      // Unknown variable (e.g. arbitrary parameter a, b, c) — cannot plot directly without value
-      return null
-    }
 
-    return null
+      return null
+    } finally {
+      leave()
+    }
   }
 
   const ast = parseAdd()
@@ -411,7 +483,7 @@ function integrateSimpson(fn: (x: number) => number, a: number, b: number, steps
 /** Parse a single LaTeX/math line into a PlottableCurve */
 function parseSingleCurve(rawLine: string): PlottableCurve | null {
   const trimmed = rawLine.trim().replace(/^\$\$?|\$\$?$/g, '').trim()
-  if (!trimmed) return null
+  if (!trimmed || trimmed.length > MAX_EXPR_LENGTH) return null
 
   // Reject pure logic/set/matrix expressions immediately
   if (/\\(?:forall|exists|in|notin|subseteq|begin|Rightarrow|Leftrightarrow|implies|equiv|approx)\b/.test(trimmed)) {
@@ -424,18 +496,23 @@ function parseSingleCurve(rawLine: string): PlottableCurve | null {
     const afterUnder = trimmed.slice(intMatch[0].length)
     const lower = readLatexArg(afterUnder, 0)
     if (lower) {
-      let rest = afterUnder.slice(lower.end).trim()
+      const rest = afterUnder.slice(lower.end).trim()
       if (rest.startsWith('^')) {
         const upper = readLatexArg(rest, 1)
         if (upper) {
-          let body = rest.slice(upper.end).trim()
-          // Strip trailing \,dx / dx / dt
-          body = body.replace(/(?:\\,|\\;|\\:|\s)*d\s*[xtu]\s*$/i, '').trim()
+          const body = stripTrailingDifferential(rest.slice(upper.end).trim())
           const a = evalConstant(lower.content)
           const b = evalConstant(upper.content)
           const normBody = normalizeLatexToExpr(body)
           const fn = compileExpression(normBody, 'x')
-          if (fn && a !== null && b !== null && Math.abs(b - a) < 1000) {
+          if (
+            fn &&
+            a !== null &&
+            b !== null &&
+            Math.abs(a) <= MAX_COORD_MAGNITUDE &&
+            Math.abs(b) <= MAX_COORD_MAGNITUDE &&
+            Math.abs(b - a) < 1000
+          ) {
             const area = integrateSimpson(fn, a, b)
             return {
               label: `∫ f(x) dx`,
@@ -500,50 +577,64 @@ function parseSingleCurve(rawLine: string): PlottableCurve | null {
 
 /** Parse one or more formulas (separated by `;` or newline) into plottable curves */
 export function parsePlotInput(input: string): PlotParseResult {
-  const lines = input
-    .split(/[\n;]+/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-
-  if (lines.length === 0) {
-    return { ok: false, curves: [], error: '请输入可绘制的表达式（如 y = sin(x)）' }
-  }
-
-  const curves: PlottableCurve[] = []
-  for (const line of lines) {
-    const parsed = parseSingleCurve(line)
-    if (parsed) curves.push(parsed)
-  }
-
-  if (curves.length === 0) {
-    return {
-      ok: false,
-      curves: [],
-      error: '当前公式暂不支持直接绘图（支持 y = f(x)、极坐标 r = f(θ) 与定积分）',
+  try {
+    if (!input || input.length > MAX_EXPR_LENGTH * MAX_CURVES_PER_PLOT) {
+      return { ok: false, curves: [], error: '公式过长，暂不支持直接绘图' }
     }
-  }
+    const lines = input
+      .split(/[\n;]+/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, MAX_CURVES_PER_PLOT)
 
-  return { ok: true, curves }
+    if (lines.length === 0) {
+      return { ok: false, curves: [], error: '请输入可绘制的表达式（如 y = sin(x)）' }
+    }
+
+    const curves: PlottableCurve[] = []
+    for (const line of lines) {
+      const parsed = parseSingleCurve(line)
+      if (parsed) curves.push(parsed)
+    }
+
+    if (curves.length === 0) {
+      return {
+        ok: false,
+        curves: [],
+        error: '当前公式暂不支持直接绘图（支持 y = f(x)、极坐标 r = f(θ) 与定积分）',
+      }
+    }
+
+    return { ok: true, curves }
+  } catch {
+    return { ok: false, curves: [], error: '当前公式暂不支持直接绘图' }
+  }
 }
 
 export function canPlotLatex(latex: string): boolean {
-  return parsePlotInput(latex).ok
+  try {
+    return parsePlotInput(latex).ok
+  } catch {
+    return false
+  }
 }
 
 /** Extract all unique plottable `$...$` / `$$...$$` formulas from a Markdown document */
 export function extractPlottableFormulasFromMarkdown(markdown: string): string[] {
   if (!markdown) return []
-  // Ignore fenced code blocks (including ```plot blocks which render inline directly)
-  const stripped = markdown.replace(/```[\s\S]*?```/g, '')
+  // Ignore both fenced code blocks AND inline `...` code spans
+  const stripped = markdown.replace(/```[\s\S]*?```|`[^`\n]+`/g, '')
   const regex = /\$\$([\s\S]+?)\$\$|(?<!\\)\$([^$\n]+?)(?<!\\)\$/g
-  const seen = new Set<string>()
+  const checked = new Set<string>()
   const out: string[] = []
   let match: RegExpExecArray | null
+  let scanned = 0
   while ((match = regex.exec(stripped)) !== null) {
+    if (scanned++ >= 60) break
     const expr = (match[1] ?? match[2] ?? '').trim()
-    if (!expr || seen.has(expr)) continue
+    if (!expr || expr.length > MAX_EXPR_LENGTH || checked.has(expr)) continue
+    checked.add(expr)
     if (canPlotLatex(expr)) {
-      seen.add(expr)
       out.push(expr)
       if (out.length >= 12) break
     }

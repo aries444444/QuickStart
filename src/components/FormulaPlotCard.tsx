@@ -22,13 +22,34 @@ interface FormulaPlotCardProps {
 }
 
 function niceStep(range: number, targetTicks = 8): number {
-  const rough = range / targetTicks
+  const safeRange = Number.isFinite(range) && range > 1e-12 ? range : 1
+  const rough = safeRange / targetTicks
   const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(rough, 1e-9))))
   const frac = rough / pow10
   if (frac <= 1.5) return 1 * pow10
   if (frac <= 3.5) return 2 * pow10
   if (frac <= 7.5) return 5 * pow10
   return 10 * pow10
+}
+
+/** Generate strictly increasing, bounded tick positions (immune to float precision stall) */
+function buildSafeTicks(min: number, max: number, step: number, maxCount = 64): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(step) || step <= 0 || max <= min) {
+    return []
+  }
+  const startIdx = Math.ceil(min / step)
+  const endIdx = Math.floor(max / step)
+  const span = endIdx - startIdx + 1
+  const stride = span > maxCount ? Math.ceil(span / maxCount) : 1
+  const out: number[] = []
+  let last = -Infinity
+  for (let i = startIdx; i <= endIdx && out.length < maxCount; i += stride) {
+    const val = i * step
+    if (!Number.isFinite(val) || val <= last) break
+    out.push(val)
+    last = val
+  }
+  return out
 }
 
 function formatTick(v: number): string {
@@ -131,6 +152,16 @@ export function FormulaPlotCard({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
     const { xMin, xMax, yMin, yMax } = viewport
+    if (
+      !Number.isFinite(xMin) ||
+      !Number.isFinite(xMax) ||
+      !Number.isFinite(yMin) ||
+      !Number.isFinite(yMax) ||
+      xMax <= xMin ||
+      yMax <= yMin
+    ) {
+      return
+    }
     const toSx = (x: number) => ((x - xMin) / (xMax - xMin)) * canvasWidth
     const toSy = (y: number) => canvasHeight - ((y - yMin) / (yMax - yMin)) * canvasHeight
 
@@ -138,19 +169,21 @@ export function FormulaPlotCard({
     ctx.fillStyle = '#090c12'
     ctx.fillRect(0, 0, canvasWidth, canvasHeight)
 
-    // Grid lines
+    // Grid lines (bounded & float-stall safe)
     const xStep = niceStep(xMax - xMin, compact ? 6 : 8)
     const yStep = niceStep(yMax - yMin, compact ? 4 : 6)
+    const xTicks = buildSafeTicks(xMin, xMax, xStep, 48)
+    const yTicks = buildSafeTicks(yMin, yMax, yStep, 48)
 
     ctx.lineWidth = 1
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.10)'
     ctx.beginPath()
-    for (let x = Math.ceil(xMin / xStep) * xStep; x <= xMax; x += xStep) {
+    for (const x of xTicks) {
       const sx = toSx(x)
       ctx.moveTo(sx, 0)
       ctx.lineTo(sx, canvasHeight)
     }
-    for (let y = Math.ceil(yMin / yStep) * yStep; y <= yMax; y += yStep) {
+    for (const y of yTicks) {
       const sy = toSy(y)
       ctx.moveTo(0, sy)
       ctx.lineTo(canvasWidth, sy)
@@ -180,7 +213,7 @@ export function FormulaPlotCard({
     const axisX = xMin <= 0 && xMax >= 0 ? Math.min(canvasWidth - 28, Math.max(6, toSx(0) + 5)) : 6
 
     ctx.textAlign = 'center'
-    for (let x = Math.ceil(xMin / xStep) * xStep; x <= xMax; x += xStep) {
+    for (const x of xTicks) {
       if (Math.abs(x) < xStep * 0.01) continue
       const sx = toSx(x)
       if (sx > 22 && sx < canvasWidth - 18) {
@@ -188,7 +221,7 @@ export function FormulaPlotCard({
       }
     }
     ctx.textAlign = 'left'
-    for (let y = Math.ceil(yMin / yStep) * yStep; y <= yMax; y += yStep) {
+    for (const y of yTicks) {
       if (Math.abs(y) < yStep * 0.01) continue
       const sy = toSy(y)
       if (sy > 12 && sy < canvasHeight - 10) {
