@@ -1,4 +1,5 @@
 import {
+  Component,
   forwardRef,
   lazy,
   Suspense,
@@ -7,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react'
 import { Search, Sigma, X } from 'lucide-react'
 import { hasMathExpression, renderKatexString } from '../lib/markdownMath'
@@ -25,6 +27,41 @@ import { MarkdownMathView } from './MarkdownMathView'
 const MathFormulaModal = lazy(() =>
   import('./MathFormulaModal').then((m) => ({ default: m.MathFormulaModal })),
 )
+
+class MathWidgetErrorBoundary extends Component<
+  { fallback?: ReactNode; children: ReactNode; onReset?: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+  componentDidCatch(err: unknown) {
+    console.error('[QuickStart MathWidgetErrorBoundary]', err)
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        this.props.fallback ?? (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-2.5 py-2 text-[11px] text-rose-200">
+            公式组件加载异常，
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false })
+                this.props.onReset?.()
+              }}
+              className="ml-1 underline hover:text-white"
+            >
+              点击恢复
+            </button>
+          </div>
+        )
+      )
+    }
+    return this.props.children
+  }
+}
 
 export interface MathTextareaHandle {
   focus: () => void
@@ -462,7 +499,9 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
             </div>
             {!previewCollapsed && (
               <div className="max-h-44 overflow-y-auto px-2.5 py-2">
-                <MarkdownMathView content={value} compact />
+                <MathWidgetErrorBoundary>
+                  <MarkdownMathView content={value} compact />
+                </MathWidgetErrorBoundary>
               </div>
             )}
           </div>
@@ -470,20 +509,25 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
 
         {/* Visual WYSIWYG MathLive Equation Modal (lazy-loaded on demand) */}
         {formulaModal.open && (
-          <Suspense fallback={null}>
-            <MathFormulaModal
-              open={formulaModal.open}
-              initialLatex={formulaModal.initialLatex}
-              initialDisplay={formulaModal.initialDisplay}
-              onConfirm={handleFormulaConfirm}
-              onClose={() => {
-                setFormulaModal((prev) => ({ ...prev, open: false }))
-                requestAnimationFrame(() => {
-                  textareaRef.current?.focus()
-                })
-              }}
-            />
-          </Suspense>
+          <MathWidgetErrorBoundary
+            onReset={() => setFormulaModal((prev) => ({ ...prev, open: false }))}
+            fallback={null}
+          >
+            <Suspense fallback={null}>
+              <MathFormulaModal
+                open={formulaModal.open}
+                initialLatex={formulaModal.initialLatex}
+                initialDisplay={formulaModal.initialDisplay}
+                onConfirm={handleFormulaConfirm}
+                onClose={() => {
+                  setFormulaModal((prev) => ({ ...prev, open: false }))
+                  requestAnimationFrame(() => {
+                    textareaRef.current?.focus()
+                  })
+                }}
+              />
+            </Suspense>
+          </MathWidgetErrorBoundary>
         )}
       </div>
     )

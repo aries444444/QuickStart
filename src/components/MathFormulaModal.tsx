@@ -65,7 +65,6 @@ export function MathFormulaModal({
     mf.mathVirtualKeyboardPolicy = 'manual'
     mf.smartFence = true
     mf.smartSuperscript = true
-    mf.menuItems = []
     mf.className = 'qs-mathfield'
 
     const handleInput = () => {
@@ -98,7 +97,11 @@ export function MathFormulaModal({
     mf.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keydown', handleWindowKeyDown, true)
     container.appendChild(mf)
-    mf.menuItems = []
+    try {
+      mf.menuItems = []
+    } catch {
+      // Ignore if MathfieldElement upgrades asynchronously
+    }
     mfRef.current = mf
 
     // Focus visual mathfield immediately
