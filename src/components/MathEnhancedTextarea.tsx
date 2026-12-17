@@ -74,6 +74,7 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
     const [slash, setSlash] = useState<SlashState | null>(null)
     const [highlightIdx, setHighlightIdx] = useState(0)
     const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentSymbolIds())
+    const [previewCollapsed, setPreviewCollapsed] = useState(false)
 
     // MathLive Visual Formula Modal state
     const [formulaModal, setFormulaModal] = useState<{
@@ -205,12 +206,13 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
       onChange(next)
       setFormulaModal((prev) => ({ ...prev, open: false }))
 
-      setTimeout(() => {
-        if (!el) return
-        el.focus()
+      requestAnimationFrame(() => {
+        const target = textareaRef.current
+        if (!target) return
+        target.focus()
         const nextPos = range.start + wrapped.length
-        el.setSelectionRange(nextPos, nextPos)
-      }, 0)
+        target.setSelectionRange(nextPos, nextPos)
+      })
     }
 
     const detectSlashTrigger = (text: string, cursor: number) => {
@@ -447,9 +449,22 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
 
         {/* Compact Live KaTeX Preview Strip (for annotations & compact editors) */}
         {showPreviewStrip && (
-          <div className="mt-2 rounded-lg border border-zinc-800/90 bg-zinc-950/80 px-2.5 py-2">
-            <div className="mb-1 text-[10px] font-medium text-zinc-500">LaTeX 实时预览</div>
-            <MarkdownMathView content={value} compact />
+          <div className="mt-2 flex max-h-[45%] shrink-0 flex-col overflow-hidden rounded-lg border border-zinc-800/90 bg-zinc-950/85">
+            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800/70 px-2.5 py-1">
+              <span className="text-[10px] font-medium text-zinc-500">LaTeX 实时预览</span>
+              <button
+                type="button"
+                onClick={() => setPreviewCollapsed((v) => !v)}
+                className="text-[10px] text-zinc-400 transition hover:text-zinc-200"
+              >
+                {previewCollapsed ? '展开' : '收起'}
+              </button>
+            </div>
+            {!previewCollapsed && (
+              <div className="max-h-44 overflow-y-auto px-2.5 py-2">
+                <MarkdownMathView content={value} compact />
+              </div>
+            )}
           </div>
         )}
 
@@ -461,7 +476,12 @@ export const MathEnhancedTextarea = forwardRef<MathTextareaHandle, MathEnhancedT
               initialLatex={formulaModal.initialLatex}
               initialDisplay={formulaModal.initialDisplay}
               onConfirm={handleFormulaConfirm}
-              onClose={() => setFormulaModal((prev) => ({ ...prev, open: false }))}
+              onClose={() => {
+                setFormulaModal((prev) => ({ ...prev, open: false }))
+                requestAnimationFrame(() => {
+                  textareaRef.current?.focus()
+                })
+              }}
             />
           </Suspense>
         )}

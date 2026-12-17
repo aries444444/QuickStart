@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { MathfieldElement } from 'mathlive'
 import { Check, CornerDownLeft, LineChart, Sigma, X } from 'lucide-react'
 import { renderKatexString } from '../lib/markdownMath'
@@ -98,6 +99,14 @@ export function MathFormulaModal({
     return () => {
       mf.removeEventListener('input', handleInput)
       mf.removeEventListener('keydown', handleKeyDown)
+      try {
+        mf.blur()
+        const vkb = (window as unknown as { mathVirtualKeyboard?: { hide?: () => void } })
+          .mathVirtualKeyboard
+        vkb?.hide?.()
+      } catch {
+        // ignore teardown errors
+      }
       mfRef.current = null
       container.innerHTML = ''
     }
@@ -126,9 +135,9 @@ export function MathFormulaModal({
 
   if (!open) return null
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -326,6 +335,7 @@ export function MathFormulaModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

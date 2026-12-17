@@ -983,7 +983,7 @@ export function FloatingNotePad({
                   showInlineMathPreview
                   placeholder="随手记点什么（输 / 搜符号，Ctrl+M 插公式）"
                   containerClassName="min-h-0 flex-1 overflow-hidden p-2.5"
-                  className="min-h-0 flex-1 resize-none bg-transparent p-1 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
+                  className="min-h-[120px] flex-1 resize-none bg-transparent p-1 font-sans text-xs leading-6 text-zinc-100 placeholder-zinc-600 outline-none"
                 />
               )}
             </div>
