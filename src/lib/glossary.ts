@@ -26,7 +26,7 @@ export const COURSE_DISCIPLINES: DisciplineMeta[] = [
   },
   {
     id: 'cs',
-    label: '计算机 / AI',
+    label: '计算机',
     promptHint:
       'computer science, algorithms, operating systems, networks, and machine learning. Use standard Chinese CS terminology (e.g., kernel=内核, thread=线程, process=进程, cache=缓存, heuristic=启发式, gradient descent=梯度下降).',
   },

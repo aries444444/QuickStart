@@ -1255,7 +1255,9 @@ export function LibraryView({
                           const disc = e.target.value as CourseDiscipline
                           onUpdateFolder(activeFolder.id, { discipline: disc })
                           onNotify(
-                            `本课翻译学科已设为「${getDisciplineMeta(disc).label}」（仅影响本课程）`,
+                            disc === 'general'
+                              ? '本课已切回通用学科'
+                              : `本课学科已设为「${getDisciplineMeta(disc).label}」，已启用对应术语翻译与学科参考文档`,
                             'success',
                           )
                         }}

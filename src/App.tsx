@@ -604,16 +604,19 @@ export function App() {
   const handleCreateCourseSubmit = async ({
     name,
     description,
+    discipline,
     files,
   }: {
     name: string
     description: string
+    discipline: CourseFolder['discipline']
     files: File[]
   }) => {
     const folder: CourseFolder = {
       id: `course-${slugify(name)}-${Date.now()}`,
       name,
       description: description || undefined,
+      discipline: discipline || 'general',
       note: '',
       subfolders: [],
       createdAt: new Date().toISOString(),

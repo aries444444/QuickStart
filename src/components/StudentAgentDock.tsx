@@ -65,6 +65,7 @@ import {
 } from '../lib/chatArchive'
 import { getDesktopBridge, saveExportFile, type McpServerConfig } from '../lib/export'
 import { formatRagPromptContext, retrieveCourseContextHybrid } from '../lib/courseRag'
+import { getDisciplinePack, retrieveDisciplineReferences } from '../lib/disciplinePacks'
 import {
   deleteLearnerMemory,
   getMemoriesForCourse,
@@ -528,12 +529,16 @@ export function StudentAgentDock({
         const connectedMcp = statuses.filter((s) => s.connected)
         const mcpToolsCount = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0)
         const memStats = getMemoryStatsForCourse(learnerProfile.folderId)
+        const disciplinePack = getDisciplinePack(activeFolder?.discipline)
 
         const lines = [
           `**当前上下文状态**`,
           `- 模型：\`${byok.model}\``,
           `- 有效上下文：${activeHistory.length} 条消息（约 ${activeTokens} tokens）${hasCompact ? ` · 已压缩（共 ${totalChatMsgs} 条记录）` : ''}`,
           `- 课程索引：《${courseName}》${folderDocs.length} 份资料 · ${indexedPages} 页已提取`,
+          ...(disciplinePack
+            ? [`- 学科参考：${disciplinePack.label}（已配备 ${disciplinePack.docs.length} 份参考文档）`]
+            : []),
           `- 长期记忆：活跃 ${memStats.active} 条（常驻偏好 ${memStats.pinnedPreferences}${memStats.archived > 0 ? ` · 已归档 ${memStats.archived}` : ''}）`,
           `- MCP 工具：${connectedMcp.length > 0 ? `${connectedMcp.length} 个服务已连接（${mcpToolsCount} 个外部工具）` : '未连接外部服务'}`,
         ]
@@ -720,7 +725,22 @@ export function StudentAgentDock({
       if (ctrl.signal.aborted) return
 
       const ragPromptBlock = formatRagPromptContext(ragResult)
-      const fullAdaptiveCtx = [adaptiveCtx, memoryBlock, ragPromptBlock].filter(Boolean).join('\n\n')
+      // On-demand discipline reference pack (only when the course has an explicit discipline)
+      const disciplineRef = await retrieveDisciplineReferences({
+        discipline: activeFolder?.discipline,
+        query: rawText,
+        topK: 2,
+      })
+      if (ctrl.signal.aborted) return
+
+      const fullAdaptiveCtx = [
+        adaptiveCtx,
+        memoryBlock,
+        ragPromptBlock,
+        disciplineRef.promptBlock,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
       const availableTools = await getAvailableAgentTools()
       if (ctrl.signal.aborted) return
 

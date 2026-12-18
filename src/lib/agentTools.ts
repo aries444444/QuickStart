@@ -7,6 +7,7 @@
  */
 
 import { retrieveCourseContextHybrid } from './courseRag'
+import { retrieveDisciplineReferences } from './disciplinePacks'
 import { getDesktopBridge } from './export'
 import { upsertLearnerMemory, type MemoryCategory } from './learnerMemory'
 import { extractNativeTextFromPage, loadPdfFromUrl } from './pdf'
@@ -137,6 +138,24 @@ const BUILTIN_TOOLS: OpenAiToolDefinition[] = [
   {
     type: 'function',
     function: {
+      name: 'search_discipline_reference',
+      description:
+        '查阅当前课程所属学科内置的专业参考文档（核心定理条件、标准记号约定、中英术语与常见易错点）。当课程资料未展开前置定理或需要核对学科规范时调用；课程原文始终优先。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '要核对的概念、定理或公式关键词（中英文均可）',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'navigate_to_page',
       description: '当学生明确要求“帮我翻到/打开某份资料的某一页”时，直接将左侧阅读器跳转到该文档对应页。',
       parameters: {
@@ -212,6 +231,7 @@ export function getFriendlyToolTitle(name: string, args?: Record<string, unknown
     return `翻阅 ${doc}${p}`
   }
   if (name === 'read_course_notes') return '查看课程笔记'
+  if (name === 'search_discipline_reference') return '查阅学科参考文档'
   if (name === 'save_learner_memory') return '更新学习记忆'
   if (name === 'navigate_to_page') return '定位文档页码'
   if (name.startsWith('mcp__')) {
@@ -295,6 +315,36 @@ export async function executeAgentTool(
         summary: res.hits.map((h) => h.chunk.citationLabel).join(' · '),
         content,
         citations,
+      }
+    }
+
+    case 'search_discipline_reference': {
+      const query = String(args.query || '').trim()
+      if (!query) {
+        return { ok: false, summary: '缺少查询词', content: 'Error: query is required.' }
+      }
+      const discipline = runtime.folder?.discipline
+      if (!discipline || discipline === 'general') {
+        return {
+          ok: true,
+          summary: '当前课程未指定学科',
+          content: '当前课程为通用分类，未配备特定学科参考文档；可在课程顶部选择学科分类。',
+        }
+      }
+      const res = await retrieveDisciplineReferences({ discipline, query, topK: 2 })
+      if (!res.pack || res.hits.length === 0) {
+        return {
+          ok: true,
+          summary: '未命中学科参考条目',
+          content: res.pack
+            ? `在「${res.pack.label}」参考文档中未直接命中「${query}」，请结合课程资料与学科规范作答。`
+            : '无匹配学科参考文档。',
+        }
+      }
+      return {
+        ok: true,
+        summary: res.hits.map((h) => h.title).join(' · '),
+        content: res.hits.map((h) => `### ${h.title}\n${h.content}`).join('\n\n'),
       }
     }
 

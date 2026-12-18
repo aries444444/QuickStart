@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { FolderPlus, FolderUp, Trash2, X } from 'lucide-react'
 import { detectDocumentKind, getDocumentKindMeta } from '../lib/documents'
+import { suggestDisciplineFromCourseName } from '../lib/disciplinePacks'
+import { COURSE_DISCIPLINES } from '../lib/glossary'
+import type { CourseDiscipline } from '../types'
 
 export const SUPPORTED_EXTENSIONS = new Set([
   'pdf',
@@ -29,12 +32,19 @@ export const SUPPORTED_EXTENSIONS = new Set([
 interface CreateCourseModalProps {
   open: boolean
   onClose: () => void
-  onSubmit: (payload: { name: string; description: string; files: File[] }) => void
+  onSubmit: (payload: {
+    name: string
+    description: string
+    discipline: CourseDiscipline
+    files: File[]
+  }) => void
 }
 
 export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModalProps) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [discipline, setDiscipline] = useState<CourseDiscipline>('general')
+  const [manualDiscipline, setManualDiscipline] = useState(false)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [detectedSourceFolder, setDetectedSourceFolder] = useState<string | null>(null)
 
@@ -45,6 +55,8 @@ export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModal
     if (open) {
       setName('')
       setDescription('')
+      setDiscipline('general')
+      setManualDiscipline(false)
       setSelectedFiles([])
       setDetectedSourceFolder(null)
       setTimeout(() => nameInputRef.current?.focus(), 60)
@@ -70,6 +82,10 @@ export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModal
 
     if (rootFolderName) {
       setName(rootFolderName)
+      if (!manualDiscipline) {
+        const guessed = suggestDisciplineFromCourseName(rootFolderName)
+        if (guessed) setDiscipline(guessed)
+      }
       setTimeout(() => {
         nameInputRef.current?.focus()
         nameInputRef.current?.select()
@@ -105,6 +121,7 @@ export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModal
     onSubmit({
       name: trimmed,
       description: description.trim(),
+      discipline,
       files: selectedFiles,
     })
     onClose()
@@ -199,10 +216,49 @@ export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModal
             <input
               ref={nameInputRef}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                const nextName = e.target.value
+                setName(nextName)
+                if (!manualDiscipline) {
+                  const guessed = suggestDisciplineFromCourseName(nextName)
+                  if (guessed) setDiscipline(guessed)
+                }
+              }}
               placeholder="例如：MTH107 线性代数 / CS201 算法"
               className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-zinc-400"
             />
+          </div>
+
+          {/* Optional Discipline Selection */}
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+              学科分类 <span className="font-normal text-zinc-500">（可选）</span>
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {COURSE_DISCIPLINES.map((d) => {
+                const active = discipline === d.id
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setDiscipline(d.id)
+                      setManualDiscipline(true)
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11.5px] transition ${
+                      active
+                        ? 'border-zinc-300 bg-zinc-100 font-medium text-zinc-950'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
+              确定学科可优化专业术语翻译，并为该课程配备对应学科参考文档（创建后也可随时更改）。
+            </p>
           </div>
 
           {/* Optional Description */}
