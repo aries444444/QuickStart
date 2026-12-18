@@ -431,6 +431,8 @@ export function prepareTextForSpeech(rawText: string, preferredLang?: SpeechLang
       [/>/g, ' greater than ', ' 大于 '],
       [/\+/g, ' plus ', ' 加 '],
       [/\bd([xytz])\b/g, ' d $1 ', ' d $1 '],
+      // Separate matrix/operator-vector products like Tv, Av, Ax so TTS says "T v" instead of "TV"
+      [/\b([A-HJ-Z])([uvwxyz])\b/g, ' $1 $2 ', ' $1 $2 '],
     ]
     for (const [re, enOp, zhOp] of asciiOps) {
       displayText = displayText.replace(re, lang === 'en' ? enOp : zhOp)
