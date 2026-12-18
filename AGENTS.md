@@ -22,6 +22,7 @@
    - Highlights and comments are saved independently (`GET/PUT /api/annotations/:docId`) and **MUST NEVER mutate the source document file**.
 5. **De-AI-ified Minimalism & Release Cleanliness**:
    - **Single-Entry Restraint**: Consolidate related settings/services into one clean entry; never split one service into duplicate panels or pile micro-widgets/badges/parenthetical marketing tags into small drawers.
+   - **Zero AI-Buzzword Copy**: Never surface AI-flavored or technical-marketing labels in user-facing UI (e.g., no "自然神经音色", "智能引擎", "神经网络", or parenthetical feature hype). Use plain, human, understated Chinese wording.
    - **No Internal Training Leakage**: Local model training code/weights stay strictly local (`student-agent/` ignored by Git) and must **never** surface in user-facing UI or public releases (no Loss charts, LoRA badges, GPU fine-tuning metrics, or internal model-training labels).
    - **Co-work Discipline**: Gemini and Codex collaborate on implementation and review to uphold minimalism and code quality.
 

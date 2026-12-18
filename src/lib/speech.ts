@@ -3,11 +3,10 @@
  *
  * Converts English/Chinese text, LaTeX expressions, and Unicode mathematical
  * notation into authentic spoken academic phrasing (both English & Chinese),
- * with neural TTS playback (via local ScholarFlow backend /api/tts) and
- * automatic 100% offline Web Speech API fallback.
+ * using built-in desktop speech synthesis with offline Web Speech API fallback.
  */
 
-import { loadAgentBaseUrl } from '../api/agentClient'
+import { getDesktopBridge } from './export'
 
 export type SpeechLang = 'en' | 'zh'
 export type EnglishAccent = 'en-us' | 'en-gb'
@@ -636,15 +635,14 @@ export function prepareTextForSpeech(
   }
 }
 
-// --- Hybrid Audio Player (Neural Edge-TTS via Backend + Offline Web Speech API Fallback) ---
+// --- Hybrid Audio Player (Built-in Desktop TTS + Offline Web Speech API Fallback) ---
 
 let activeAudio: HTMLAudioElement | null = null
 let activeObjectUrl: string | null = null
-let activeAbort: AbortController | null = null
+let activeSpeechToken = 0
 
 export function stopActiveSpeech(): void {
-  activeAbort?.abort()
-  activeAbort = null
+  activeSpeechToken += 1
 
   if (activeAudio) {
     activeAudio.pause()
@@ -673,7 +671,7 @@ function speakViaWebSpeech(
   onError: (msg: string) => void,
 ): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    onError('当前浏览器不支持语音合成')
+    onError('当前环境不支持语音朗读')
     return
   }
 
@@ -686,7 +684,11 @@ function speakViaWebSpeech(
   const lowerTarget = bcp47.toLowerCase()
   const prefix = accent === 'zh' ? 'zh' : 'en'
   const preferred =
-    voices.find((v) => v.lang.toLowerCase() === lowerTarget && /natural|neural|sonia|andrew|aria|xiaoxiao/i.test(v.name)) ||
+    voices.find(
+      (v) =>
+        v.lang.toLowerCase() === lowerTarget &&
+        /natural|sonia|andrew|aria|xiaoxiao/i.test(v.name),
+    ) ||
     voices.find((v) => v.lang.toLowerCase().startsWith(lowerTarget)) ||
     voices.find((v) => v.lang.toLowerCase().startsWith(prefix))
   if (preferred) utter.voice = preferred
@@ -703,22 +705,32 @@ function speakViaWebSpeech(
   window.speechSynthesis.speak(utter)
 }
 
+function base64ToBlob(b64: string, mimeType: string): Blob {
+  const binary = atob(b64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return new Blob([bytes], { type: mimeType })
+}
+
 export interface PlaySpeechOptions {
   rawText: string
   accent?: SpeechAccent
   rate?: number
   onPrepared?: (prep: PreparedSpeech) => void
-  onStateChange: (state: 'loading' | 'playing' | 'idle', provider?: 'neural' | 'offline') => void
+  onStateChange: (state: 'loading' | 'playing' | 'idle') => void
   onError?: (msg: string) => void
 }
 
 /**
  * Play academic text / math notation aloud.
- * Tries high-quality Microsoft Neural TTS (/api/tts on local backend) first,
- * and seamlessly falls back to 100% offline Web Speech API if backend is offline.
+ * Uses built-in Electron desktop speech synthesis (zero Python dependency),
+ * with automatic offline Web Speech API fallback.
  */
 export async function playAcademicSpeech(opts: PlaySpeechOptions): Promise<void> {
   stopActiveSpeech()
+  const myToken = activeSpeechToken
 
   const prep = prepareTextForSpeech(opts.rawText, opts.accent)
   opts.onPrepared?.(prep)
@@ -730,71 +742,63 @@ export async function playAcademicSpeech(opts: PlaySpeechOptions): Promise<void>
   const rate = opts.rate ?? 1.0
   opts.onStateChange('loading')
 
-  const ctrl = new AbortController()
-  activeAbort = ctrl
-  const baseUrl = loadAgentBaseUrl()
-
-  try {
-    const timer = window.setTimeout(() => ctrl.abort(), 6500)
-    const res = await fetch(`${baseUrl}/api/tts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: prep.speakText,
-        lang: prep.accent,
-        rate,
-      }),
-      signal: ctrl.signal,
-    })
-    window.clearTimeout(timer)
-
-    if (!res.ok) throw new Error(`TTS HTTP ${res.status}`)
-    const blob = await res.blob()
-    if (ctrl.signal.aborted) return
-
-    const url = URL.createObjectURL(blob)
-    activeObjectUrl = url
-    const audio = new Audio(url)
-    activeAudio = audio
-
-    audio.onplay = () => opts.onStateChange('playing', 'neural')
-    audio.onended = () => {
-      stopActiveSpeech()
-      opts.onStateChange('idle')
-    }
-    audio.onerror = () => {
-      stopActiveSpeech()
-      speakViaWebSpeech(
-        prep.speakText,
-        prep.accent,
-        rate,
-        () => opts.onStateChange('playing', 'offline'),
-        () => opts.onStateChange('idle'),
-        (m) => {
-          opts.onStateChange('idle')
-          opts.onError?.(m)
-        },
-      )
-    }
-
-    await audio.play()
-  } catch (err) {
-    // If explicitly cancelled by user (new click / popover closed), stay idle
-    if (activeAbort !== ctrl) return
-    activeAbort = null
-
-    // Graceful 100% offline fallback via Chromium/Windows Web Speech API
-    void err
+  const fallbackOffline = () => {
+    if (myToken !== activeSpeechToken) return
     speakViaWebSpeech(
       prep.speakText,
       prep.accent,
       rate,
-      () => opts.onStateChange('playing', 'offline'),
+      () => opts.onStateChange('playing'),
       () => opts.onStateChange('idle'),
       (m) => {
         opts.onStateChange('idle')
         opts.onError?.(m)
       },
     )
+  }
+
+  const bridge = getDesktopBridge()
+  if (!bridge?.ttsSynthesize) {
+    fallbackOffline()
+    return
+  }
+
+  try {
+    const res = await bridge.ttsSynthesize({
+      text: prep.speakText,
+      lang: prep.accent,
+      rate,
+    })
+    if (myToken !== activeSpeechToken) return
+    if (!res?.ok || !res.audioBase64) {
+      fallbackOffline()
+      return
+    }
+
+    const blob = base64ToBlob(res.audioBase64, res.mimeType || 'audio/mpeg')
+    const url = URL.createObjectURL(blob)
+    activeObjectUrl = url
+    const audio = new Audio(url)
+    activeAudio = audio
+
+    audio.onplay = () => {
+      if (myToken === activeSpeechToken) opts.onStateChange('playing')
+    }
+    audio.onended = () => {
+      if (myToken === activeSpeechToken) {
+        stopActiveSpeech()
+        opts.onStateChange('idle')
+      }
+    }
+    audio.onerror = () => {
+      if (myToken === activeSpeechToken) {
+        stopActiveSpeech()
+        fallbackOffline()
+      }
+    }
+
+    await audio.play()
+  } catch {
+    fallbackOffline()
   }
 }

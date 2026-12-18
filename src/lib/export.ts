@@ -52,6 +52,12 @@ interface DesktopBridge {
   mcpStatuses?: () => Promise<
     Array<{ id: string; name: string; connected: boolean; toolCount: number; error?: string }>
   >
+  ttsSynthesize?: (payload: {
+    text: string
+    lang: string
+    rate?: number
+  }) => Promise<{ ok: boolean; audioBase64?: string; mimeType?: string; error?: string }>
+  setTheme?: (theme: 'dark' | 'light') => Promise<{ ok: boolean }>
 }
 
 export interface McpServerConfig {

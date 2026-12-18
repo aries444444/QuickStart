@@ -17,4 +17,6 @@ contextBridge.exposeInMainWorld('quickstartDesktop', {
   mcpCallTool: (namespacedName, args) =>
     ipcRenderer.invoke('quickstart:mcp-call-tool', { namespacedName, args }),
   mcpStatuses: () => ipcRenderer.invoke('quickstart:mcp-statuses'),
+  ttsSynthesize: (payload) => ipcRenderer.invoke('quickstart:tts-synthesize', payload),
+  setTheme: (theme) => ipcRenderer.invoke('quickstart:set-theme', theme),
 })

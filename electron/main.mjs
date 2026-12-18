@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { McpClientManager } from './mcpClient.mjs'
 import { LocalOnnxRagService } from './ragService.mjs'
+import { LocalTtsService } from './ttsService.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -53,6 +54,14 @@ let mainWindow = null
 let configuredDownloadDir = ''
 let ragService = null
 let mcpManager = null
+let ttsService = null
+
+function getTtsService() {
+  if (!ttsService) {
+    ttsService = new LocalTtsService()
+  }
+  return ttsService
+}
 
 function getRagService() {
   if (!ragService) {
@@ -133,6 +142,35 @@ function registerIpcHandlers() {
       return getMcpManager().getStatuses()
     } catch {
       return []
+    }
+  })
+
+  ipcMain.handle('quickstart:tts-synthesize', async (_, payload) => {
+    try {
+      return await getTtsService().synthesize(payload || {})
+    } catch (err) {
+      log(`tts-synthesize failed: ${err?.message || err}`)
+      return { ok: false, error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:set-theme', async (_, theme) => {
+    const mode = theme === 'light' ? 'light' : 'dark'
+    try {
+      nativeTheme.themeSource = mode
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBackgroundColor(mode === 'light' ? '#ffffff' : '#0c0e12')
+        if (process.platform !== 'darwin' && typeof mainWindow.setTitleBarOverlay === 'function') {
+          mainWindow.setTitleBarOverlay({
+            color: mode === 'light' ? '#ffffff' : '#090b0f',
+            symbolColor: mode === 'light' ? '#18181b' : '#a1a1aa',
+            height: 47,
+          })
+        }
+      }
+      return { ok: true }
+    } catch {
+      return { ok: false }
     }
   })
 

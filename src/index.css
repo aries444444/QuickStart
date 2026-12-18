@@ -380,3 +380,218 @@
   color: transparent;
 }
 
+/* ============================================================================
+   Crisp Light Theme (White Background, Pure Black Text — User-Selectable)
+   Dark mode remains the untouched default.
+   ============================================================================ */
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="light"] body {
+  background-color: #ffffff;
+  color: #09090b;
+}
+
+/* Primary app surfaces */
+html[data-theme="light"] .bg-\[\#090b0f\],
+html[data-theme="light"] .bg-\[\#090b0f\]\/95,
+html[data-theme="light"] .bg-\[\#0c0e12\],
+html[data-theme="light"] .bg-\[\#0b0d12\],
+html[data-theme="light"] .bg-\[\#0b0d12\]\/98,
+html[data-theme="light"] .bg-\[\#070b14\],
+html[data-theme="light"] .bg-zinc-950,
+html[data-theme="light"] .bg-zinc-950\/95,
+html[data-theme="light"] .bg-zinc-950\/90,
+html[data-theme="light"] .bg-zinc-950\/80,
+html[data-theme="light"] .bg-zinc-950\/70,
+html[data-theme="light"] .bg-zinc-950\/60,
+html[data-theme="light"] .bg-slate-950 {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] .bg-\[\#10131a\],
+html[data-theme="light"] .bg-\[\#111318\],
+html[data-theme="light"] .bg-\[\#12151e\],
+html[data-theme="light"] .bg-\[\#141720\],
+html[data-theme="light"] .bg-zinc-900,
+html[data-theme="light"] .bg-zinc-900\/95,
+html[data-theme="light"] .bg-zinc-900\/90,
+html[data-theme="light"] .bg-zinc-900\/80,
+html[data-theme="light"] .bg-zinc-900\/70,
+html[data-theme="light"] .bg-zinc-900\/60,
+html[data-theme="light"] .bg-zinc-900\/50,
+html[data-theme="light"] .bg-zinc-900\/45,
+html[data-theme="light"] .bg-zinc-900\/40,
+html[data-theme="light"] .bg-zinc-900\/35,
+html[data-theme="light"] .bg-zinc-900\/30,
+html[data-theme="light"] .bg-slate-900 {
+  background-color: #f8f9fa !important;
+}
+
+html[data-theme="light"] .bg-zinc-800,
+html[data-theme="light"] .bg-zinc-800\/90,
+html[data-theme="light"] .bg-zinc-800\/80,
+html[data-theme="light"] .bg-zinc-800\/70,
+html[data-theme="light"] .bg-zinc-800\/60,
+html[data-theme="light"] .bg-zinc-800\/50,
+html[data-theme="light"] .bg-zinc-800\/40 {
+  background-color: #f1f3f5 !important;
+}
+
+/* Primary inverted buttons (white pill in dark -> solid black pill in light) */
+html[data-theme="light"] .bg-zinc-100 {
+  background-color: #111111 !important;
+  color: #ffffff !important;
+}
+html[data-theme="light"] .bg-zinc-100.text-zinc-950,
+html[data-theme="light"] .bg-zinc-100.text-zinc-900 {
+  color: #ffffff !important;
+}
+html[data-theme="light"] .hover\:bg-white:hover,
+html[data-theme="light"] .hover\:bg-zinc-100:hover {
+  background-color: #27272a !important;
+  color: #ffffff !important;
+}
+/* Keep PDF white canvas crisp with gentle shadow in light mode */
+html[data-theme="light"] canvas.bg-white {
+  background-color: #ffffff !important;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12) !important;
+  --tw-ring-color: rgba(228, 228, 231, 0.9) !important;
+}
+html[data-theme="light"] .hover\:bg-zinc-800:hover,
+html[data-theme="light"] .hover\:bg-zinc-800\/90:hover,
+html[data-theme="light"] .hover\:bg-zinc-800\/80:hover,
+html[data-theme="light"] .hover\:bg-zinc-800\/60:hover,
+html[data-theme="light"] .hover\:bg-zinc-900:hover,
+html[data-theme="light"] .hover\:bg-zinc-900\/70:hover,
+html[data-theme="light"] .hover\:bg-zinc-700:hover {
+  background-color: #e9ecef !important;
+}
+
+/* Crisp black text hierarchy */
+html[data-theme="light"] .text-white,
+html[data-theme="light"] .text-zinc-50,
+html[data-theme="light"] .text-zinc-100,
+html[data-theme="light"] .text-slate-100 {
+  color: #09090b !important;
+}
+html[data-theme="light"] .text-zinc-200,
+html[data-theme="light"] .text-slate-200 {
+  color: #18181b !important;
+}
+html[data-theme="light"] .text-zinc-300,
+html[data-theme="light"] .text-slate-300 {
+  color: #27272a !important;
+}
+html[data-theme="light"] .text-zinc-400,
+html[data-theme="light"] .text-slate-400 {
+  color: #52525b !important;
+}
+html[data-theme="light"] .text-zinc-500,
+html[data-theme="light"] .text-zinc-600 {
+  color: #71717a !important;
+}
+html[data-theme="light"] .hover\:text-zinc-100:hover,
+html[data-theme="light"] .hover\:text-zinc-200:hover,
+html[data-theme="light"] .hover\:text-white:hover {
+  color: #09090b !important;
+}
+html[data-theme="light"] .placeholder-zinc-500::placeholder,
+html[data-theme="light"] .placeholder\:text-zinc-500::placeholder,
+html[data-theme="light"] .placeholder\:text-zinc-600::placeholder {
+  color: #71717a !important;
+}
+
+/* Keep solid colored pills/buttons readable with white text */
+html[data-theme="light"] .bg-zinc-100,
+html[data-theme="light"] .bg-zinc-100 *,
+html[data-theme="light"] .bg-blue-600,
+html[data-theme="light"] .bg-blue-600 *,
+html[data-theme="light"] .bg-indigo-600,
+html[data-theme="light"] .bg-indigo-600 *,
+html[data-theme="light"] .bg-emerald-600,
+html[data-theme="light"] .bg-emerald-600 *,
+html[data-theme="light"] .bg-rose-600,
+html[data-theme="light"] .bg-rose-600 * {
+  color: #ffffff !important;
+}
+
+/* Borders */
+html[data-theme="light"] .border-zinc-900,
+html[data-theme="light"] .border-zinc-800,
+html[data-theme="light"] .border-zinc-800\/90,
+html[data-theme="light"] .border-zinc-800\/80,
+html[data-theme="light"] .border-zinc-800\/70,
+html[data-theme="light"] .border-zinc-700,
+html[data-theme="light"] .border-zinc-700\/90,
+html[data-theme="light"] .border-zinc-600 {
+  border-color: #e4e4e7 !important;
+}
+html[data-theme="light"] .hover\:border-zinc-700:hover,
+html[data-theme="light"] .focus\:border-zinc-600:focus,
+html[data-theme="light"] .focus-within\:border-zinc-600:focus-within {
+  border-color: #a1a1aa !important;
+}
+
+/* Accent link / citation readability on white */
+html[data-theme="light"] .text-blue-300,
+html[data-theme="light"] .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400 {
+  color: #047857 !important;
+}
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400 {
+  color: #b45309 !important;
+}
+html[data-theme="light"] .text-rose-300,
+html[data-theme="light"] .text-rose-400 {
+  color: #be123c !important;
+}
+
+/* Light Prose, Rich Editor & MathLive */
+html[data-theme="light"] .qs-prose,
+html[data-theme="light"] .qs-prose h1,
+html[data-theme="light"] .qs-prose h2,
+html[data-theme="light"] .qs-prose h3,
+html[data-theme="light"] .qs-rich-prosemirror,
+html[data-theme="light"] .qs-rich-prosemirror h1,
+html[data-theme="light"] .qs-rich-prosemirror h2,
+html[data-theme="light"] .qs-rich-prosemirror h3,
+html[data-theme="light"] .qs-mathfield {
+  color: #09090b;
+}
+html[data-theme="light"] .qs-prose code,
+html[data-theme="light"] .qs-rich-prosemirror code {
+  background: #f4f4f5;
+  border-color: #e4e4e7;
+  color: #1d4ed8;
+}
+html[data-theme="light"] .qs-prose pre,
+html[data-theme="light"] .qs-rich-prosemirror pre {
+  background: #f4f4f5;
+  border-color: #e4e4e7;
+}
+html[data-theme="light"] .qs-prose pre code,
+html[data-theme="light"] .qs-rich-prosemirror pre code {
+  color: #18181b;
+}
+html[data-theme="light"] .qs-prose blockquote,
+html[data-theme="light"] .qs-rich-prosemirror blockquote {
+  background: #f4f4f5;
+  color: #3f3f46;
+}
+html[data-theme="light"] .qs-prose th {
+  background: #f4f4f5;
+  color: #09090b;
+}
+html[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.28);
+}
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.5);
+}
+

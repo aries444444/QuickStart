@@ -67,8 +67,10 @@ import { getDesktopBridge, saveExportFile, type McpServerConfig } from '../lib/e
 import { formatRagPromptContext, retrieveCourseContextHybrid } from '../lib/courseRag'
 import {
   deleteLearnerMemory,
-  formatLearnerMemoryForPrompt,
   getMemoriesForCourse,
+  getMemoryStatsForCourse,
+  retrieveDynamicMemoriesForQuery,
+  spilloverMemoriesFromCompactSummary,
   upsertLearnerMemory,
   type LearnerMemoryItem,
 } from '../lib/learnerMemory'
@@ -488,8 +490,17 @@ export function StudentAgentDock({
             }
             return next
           })
+          const spillover = spilloverMemoriesFromCompactSummary(learnerProfile.folderId, summary)
+          const spilloverHint =
+            spillover.added > 0
+              ? `，沉淀 ${spillover.added} 条长期记忆`
+              : spillover.resolved > 0
+                ? `，消解 ${spillover.resolved} 项薄弱点`
+                : ''
           onNotify?.(
-            usedLocalFallback ? '已使用本地摘要压缩上下文' : '上下文已压缩，后续对话将基于摘要继续',
+            usedLocalFallback
+              ? `已使用本地摘要压缩上下文${spilloverHint}`
+              : `上下文已压缩${spilloverHint}`,
             'success',
           )
         } finally {
@@ -516,13 +527,14 @@ export function StudentAgentDock({
         const statuses = bridge?.mcpStatuses ? await bridge.mcpStatuses().catch(() => []) : []
         const connectedMcp = statuses.filter((s) => s.connected)
         const mcpToolsCount = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0)
+        const memStats = getMemoryStatsForCourse(learnerProfile.folderId)
 
         const lines = [
           `**当前上下文状态**`,
           `- 模型：\`${byok.model}\``,
           `- 有效上下文：${activeHistory.length} 条消息（约 ${activeTokens} tokens）${hasCompact ? ` · 已压缩（共 ${totalChatMsgs} 条记录）` : ''}`,
           `- 课程索引：《${courseName}》${folderDocs.length} 份资料 · ${indexedPages} 页已提取`,
-          `- 长期记忆：${courseMemories.length} 条`,
+          `- 长期记忆：活跃 ${memStats.active} 条（常驻偏好 ${memStats.pinnedPreferences}${memStats.archived > 0 ? ` · 已归档 ${memStats.archived}` : ''}）`,
           `- MCP 工具：${connectedMcp.length > 0 ? `${connectedMcp.length} 个服务已连接（${mcpToolsCount} 个外部工具）` : '未连接外部服务'}`,
         ]
         appendNotice(lines.join('\n'))
@@ -685,7 +697,14 @@ export function StudentAgentDock({
 
     try {
       const adaptiveCtx = buildAdaptivePromptContext(learnerProfile, activeDoc, currentReadingPage)
-      const memoryBlock = formatLearnerMemoryForPrompt(learnerProfile.folderId)
+      // Dynamic Long-Term Memory: L0 pinned preferences + L1 ONNX/BM25 query-time recall with decay
+      const memoryRecall = await retrieveDynamicMemoriesForQuery({
+        folderId: learnerProfile.folderId,
+        query: rawText,
+        topK: 5,
+      })
+      if (ctrl.signal.aborted) return
+      const memoryBlock = memoryRecall.promptBlock
 
       // Hybrid Course RAG: Embedded ONNX semantic encoder + BM25 fused via RRF (falls back to BM25 on web)
       const ragResult = await retrieveCourseContextHybrid({

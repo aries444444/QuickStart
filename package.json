@@ -45,11 +45,26 @@
       "node_modules/onnxruntime-node/package.json",
       "node_modules/onnxruntime-node/dist/**/*",
       "node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/**/*",
+      "node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}/**/*",
       "node_modules/onnxruntime-common/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "models/rag-encoder",
+        "to": "models/rag-encoder",
+        "filter": [
+          "model_int8.onnx",
+          "tokenizer.json",
+          "rag_model_meta.json"
+        ]
+      }
     ],
     "win": {
       "icon": "build/icon.png",
       "signAndEditExecutable": false,
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**/*"
+      ],
       "artifactName": "QuickStart-${version}-win-${arch}.${ext}",
       "target": [
         {
@@ -78,6 +93,9 @@
       "icon": "build/icon.png",
       "category": "public.app-category.education",
       "identity": null,
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/**/*"
+      ],
       "artifactName": "QuickStart-${version}-mac-${arch}.${ext}",
       "target": [
         {

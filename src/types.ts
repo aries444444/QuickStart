@@ -111,7 +111,10 @@ export interface DocumentReadingState {
   updatedAt: string
 }
 
+export type AppTheme = 'dark' | 'light'
+
 export interface AppSettings {
+  theme: AppTheme
   downloadDir: string
   rememberReadingState: boolean
   backendUrl: string

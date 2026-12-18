@@ -81,6 +81,37 @@ export function SettingsView({
         <div className="space-y-5 md:col-span-9">
           {section === 'general' && (
             <>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 px-5 py-4">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-100">外观主题</h2>
+                <p className="mt-0.5 text-[11px] text-zinc-500">切换深色或浅色界面配色</p>
+              </div>
+              <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
+                {(
+                  [
+                    { id: 'dark', label: '深色' },
+                    { id: 'light', label: '浅色' },
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.theme ?? 'dark') === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ ...settings, theme: opt.id })}
+                      className={`rounded-md px-3 py-1 font-medium transition-colors ${
+                        active
+                          ? 'bg-zinc-100 text-zinc-950'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
             <div className="space-y-5 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
               <div className="border-b border-zinc-800/80 pb-4">
                 <h2 className="text-sm font-semibold text-zinc-100">默认下载与导出文件夹</h2>

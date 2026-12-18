@@ -82,6 +82,7 @@ export const HIGHLIGHT_COLORS: Record<
 export const COLOR_ORDER: HighlightColor[] = ['yellow', 'blue', 'green', 'pink', 'purple']
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'dark',
   downloadDir: '',
   rememberReadingState: true,
   backendUrl: 'http://localhost:8000',

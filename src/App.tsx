@@ -212,6 +212,12 @@ export function App() {
   const [localFileMap, setLocalFileMap] = useState<Record<string, File>>({})
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
+
+  useEffect(() => {
+    const theme = settings.theme === 'light' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = theme
+    void getDesktopBridge()?.setTheme?.(theme)
+  }, [settings.theme])
   const [annotationsMap, setAnnotationsMap] = useState<Record<string, DocumentAnnotation[]>>(() =>
     loadAnnotationsMap(),
   )
