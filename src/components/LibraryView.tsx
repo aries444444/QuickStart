@@ -235,13 +235,20 @@ export function LibraryView({
   const [importMenuOpen, setImportMenuOpen] = useState(false)
   const [creatingDocKind, setCreatingDocKind] = useState<'markdown' | 'text' | null>(null)
   const [newDocName, setNewDocName] = useState('')
-  const [confirmDeleteSubfolder, setConfirmDeleteSubfolder] = useState<{
-    folderId: string
-    fullPath: string
-    name: string
-    fileCount: number
-    subCount: number
-  } | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'course'; folder: CourseFolder }
+    | {
+        kind: 'subfolder'
+        folderId: string
+        fullPath: string
+        name: string
+        fileCount: number
+        subCount: number
+      }
+    | { kind: 'items'; folderId: string; docIds: string[]; subPaths: string[]; title?: string }
+    | { kind: 'notes'; noteIds: string[]; title?: string }
+    | null
+  >(null)
 
   // Course notes management state
   const [noteQuery, setNoteQuery] = useState('')
@@ -266,11 +273,10 @@ export function LibraryView({
   const [editingDocTitle, setEditingDocTitle] = useState('')
   const [movingDocId, setMovingDocId] = useState<string | null>(null)
 
-  // Course editing / delete confirmation / glossary modal
+  // Course editing / glossary modal
   const [editingFolder, setEditingFolder] = useState(false)
   const [folderNameDraft, setFolderNameDraft] = useState('')
   const [folderDescDraft, setFolderDescDraft] = useState('')
-  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<CourseFolder | null>(null)
   const [glossaryModalOpen, setGlossaryModalOpen] = useState(false)
   const [newGlossaryTerm, setNewGlossaryTerm] = useState('')
   const [newGlossaryTrans, setNewGlossaryTrans] = useState('')
@@ -610,21 +616,42 @@ export function LibraryView({
 
   const requestDeleteSubfolder = useCallback(
     (folderId: string, fullPath: string, name: string, fileCount: number, subCount: number) => {
-      if (fileCount === 0 && subCount === 0) {
-        if (onDeleteSubfolder(folderId, fullPath)) {
-          setCurrentSubPath((prev) => remapPathAfterSubfolderDelete(prev, fullPath))
-          setSelectedSubPaths((prev) => {
-            const next = new Set(prev)
-            next.delete(fullPath)
-            return next
-          })
-        }
+      setPendingDelete({ kind: 'subfolder', folderId, fullPath, name, fileCount, subCount })
+    },
+    [],
+  )
+
+  const requestDeleteItems = useCallback(
+    (folderId: string, docIds: string[], subPaths: string[], singleTitle?: string) => {
+      if (docIds.length === 0 && subPaths.length === 0) return
+      if (subPaths.length === 1 && docIds.length === 0) {
+        const p = subPaths[0]
+        const sub = directChildFolders.find((c) => c.fullPath === p)
+        setPendingDelete({
+          kind: 'subfolder',
+          folderId,
+          fullPath: p,
+          name: sub?.name ?? getBaseName(p),
+          fileCount: sub?.fileCount ?? 0,
+          subCount: sub?.subCount ?? 0,
+        })
         return
       }
-      setConfirmDeleteSubfolder({ folderId, fullPath, name, fileCount, subCount })
+      setPendingDelete({
+        kind: 'items',
+        folderId,
+        docIds,
+        subPaths,
+        title: singleTitle,
+      })
     },
-    [onDeleteSubfolder],
+    [directChildFolders],
   )
+
+  const requestDeleteNotes = useCallback((noteIds: string[], singleTitle?: string) => {
+    if (noteIds.length === 0) return
+    setPendingDelete({ kind: 'notes', noteIds, title: singleTitle })
+  }, [])
 
   const commitDocRename = (docId: string) => {
     const trimmed = editingDocTitle.trim()
@@ -768,6 +795,15 @@ export function LibraryView({
     }
   }, [ctxMenu, importMenuOpen, newMenuOpen])
 
+  useEffect(() => {
+    if (!pendingDelete) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingDelete(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pendingDelete])
+
   // Windows Explorer Keyboard Shortcuts (active in Files tab when not typing in inputs)
   useEffect(() => {
     if (subTab !== 'files' || !activeFolder) return
@@ -855,27 +891,27 @@ export function LibraryView({
         return
       }
       if (e.key === 'Delete') {
-        if (selectedSubPaths.size === 1 && selectedIds.size === 0) {
+        if (pendingDelete) return
+        if (selectedSubPaths.size > 0 || selectedIds.size > 0) {
           e.preventDefault()
-          const targetPath = Array.from(selectedSubPaths)[0]
-          const sub = directChildFolders.find((c) => c.fullPath === targetPath)
-          if (sub) {
-            requestDeleteSubfolder(
-              activeFolder.id,
-              sub.fullPath,
-              sub.name,
-              sub.fileCount,
-              sub.subCount,
-            )
-          }
-        } else if (selectedIds.size > 0 && selectedSubPaths.size === 0) {
-          e.preventDefault()
-          onDeleteDocs(Array.from(selectedIds))
-          clearSelection()
+          const singleDocTitle =
+            selectedIds.size === 1 && selectedSubPaths.size === 0
+              ? filteredDocs.find((d) => d.id === Array.from(selectedIds)[0])?.title
+              : undefined
+          requestDeleteItems(
+            activeFolder.id,
+            Array.from(selectedIds),
+            Array.from(selectedSubPaths),
+            singleDocTitle,
+          )
         }
         return
       }
       if (e.key === 'Escape') {
+        if (pendingDelete) {
+          setPendingDelete(null)
+          return
+        }
         setClipboard(null)
         clearSelection()
       }
@@ -887,7 +923,6 @@ export function LibraryView({
     canGoUp,
     clearSelection,
     clipboard,
-    directChildFolders,
     filteredDocs,
     goBack,
     goForward,
@@ -896,9 +931,9 @@ export function LibraryView({
     handleCutSelection,
     handlePasteClipboard,
     navigateTo,
-    onDeleteDocs,
     onOpenDoc,
-    requestDeleteSubfolder,
+    pendingDelete,
+    requestDeleteItems,
     selectedIds,
     selectedSubPaths,
     startCreateSubfolder,
@@ -1093,7 +1128,7 @@ export function LibraryView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
-                          setConfirmDeleteFolder(folder)
+                          setPendingDelete({ kind: 'course', folder })
                         }}
                         className="rounded p-1 text-zinc-500 opacity-0 transition group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-300"
                         title={`删除课程「${folder.name}」`}
@@ -1242,7 +1277,7 @@ export function LibraryView({
                         术语表 ({(activeFolder.glossary?.length ?? 0)})
                       </button>
                       <button
-                        onClick={() => setConfirmDeleteFolder(activeFolder)}
+                        onClick={() => setPendingDelete({ kind: 'course', folder: activeFolder })}
                         className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -1619,27 +1654,17 @@ export function LibraryView({
                         <button
                           type="button"
                           onClick={() => {
-                            if (selectedSubPaths.size === 1 && selectedIds.size === 0) {
-                              const p = Array.from(selectedSubPaths)[0]
-                              const sub = directChildFolders.find((c) => c.fullPath === p)
-                              if (sub) {
-                                requestDeleteSubfolder(
-                                  activeFolder.id,
-                                  sub.fullPath,
-                                  sub.name,
-                                  sub.fileCount,
-                                  sub.subCount,
-                                )
-                              }
-                              return
-                            }
-                            if (selectedIds.size > 0) {
-                              onDeleteDocs(Array.from(selectedIds))
-                            }
-                            for (const sp of selectedSubPaths) {
-                              onDeleteSubfolder(activeFolder.id, sp)
-                            }
-                            clearSelection()
+                            const singleDocTitle =
+                              selectedIds.size === 1 && selectedSubPaths.size === 0
+                                ? filteredDocs.find((d) => d.id === Array.from(selectedIds)[0])
+                                    ?.title
+                                : undefined
+                            requestDeleteItems(
+                              activeFolder.id,
+                              Array.from(selectedIds),
+                              Array.from(selectedSubPaths),
+                              singleDocTitle,
+                            )
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                         >
@@ -2267,7 +2292,9 @@ export function LibraryView({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => onDeleteDocs([doc.id])}
+                                      onClick={() =>
+                                        requestDeleteItems(activeFolder.id, [doc.id], [], doc.title)
+                                      }
                                       className="rounded p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                                       title="删除 (Delete)"
                                     >
@@ -2357,10 +2384,7 @@ export function LibraryView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        onDeleteNotes([activeNote.id])
-                        setActiveNoteId(null)
-                      }}
+                      onClick={() => requestDeleteNotes([activeNote.id], activeNote.title)}
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
                       title="删除此笔记"
                     >
@@ -2572,10 +2596,7 @@ export function LibraryView({
                           </select>
                         )}
                         <button
-                          onClick={() => {
-                            onDeleteNotes(Array.from(selectedNoteIds))
-                            setSelectedNoteIds(new Set())
-                          }}
+                          onClick={() => requestDeleteNotes(Array.from(selectedNoteIds))}
                           className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -2839,7 +2860,7 @@ export function LibraryView({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => onDeleteNotes([note.id])}
+                                      onClick={() => requestDeleteNotes([note.id], note.title)}
                                       className="rounded p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                                       title="删除"
                                     >
@@ -3255,12 +3276,17 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={() => {
-                  if (ctxMenu.target.kind !== 'doc') return
-                  const ids = selectedIds.has(ctxMenu.target.doc.id)
+                  const target = ctxMenu.target
+                  if (target.kind !== 'doc') return
+                  const ids = selectedIds.has(target.doc.id)
                     ? Array.from(selectedIds)
-                    : [ctxMenu.target.doc.id]
-                  onDeleteDocs(ids)
-                  clearSelection()
+                    : [target.doc.id]
+                  requestDeleteItems(
+                    activeFolder.id,
+                    ids,
+                    [],
+                    ids.length === 1 ? target.doc.title : undefined,
+                  )
                   setCtxMenu(null)
                 }}
                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-rose-400 hover:bg-rose-500/15"
@@ -3276,30 +3302,64 @@ export function LibraryView({
         </div>
       )}
 
-      {/* Delete Non-Empty Subfolder Confirmation Dialog */}
-      {confirmDeleteSubfolder && (
+      {/* Unified Blurred-Backdrop Delete Confirmation Dialog (Courses / Folders / Files / Notes) */}
+      {pendingDelete && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setConfirmDeleteSubfolder(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
+          onClick={() => setPendingDelete(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#12151c] p-5 shadow-2xl"
           >
             <h3 className="text-sm font-semibold text-zinc-100">
-              确认删除文件夹「{confirmDeleteSubfolder.name}」？
+              {pendingDelete.kind === 'course'
+                ? `确认删除课程「${pendingDelete.folder.name}」？`
+                : pendingDelete.kind === 'subfolder'
+                  ? `确认删除文件夹「${pendingDelete.name}」？`
+                  : pendingDelete.kind === 'notes'
+                    ? pendingDelete.noteIds.length === 1 && pendingDelete.title
+                      ? `确认删除笔记「${pendingDelete.title}」？`
+                      : `确认删除选中的 ${pendingDelete.noteIds.length} 篇笔记？`
+                    : pendingDelete.docIds.length === 1 &&
+                        pendingDelete.subPaths.length === 0 &&
+                        pendingDelete.title
+                      ? `确认删除「${pendingDelete.title}」？`
+                      : `确认删除选中的 ${pendingDelete.docIds.length + pendingDelete.subPaths.length} 项？`}
             </h3>
             <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-              该文件夹包含{' '}
-              {confirmDeleteSubfolder.subCount > 0
-                ? `${confirmDeleteSubfolder.subCount} 个子文件夹和 `
-                : ''}
-              {confirmDeleteSubfolder.fileCount} 个文件，删除后将一并移除这些记录（不影响硬盘原文件）。
+              {pendingDelete.kind === 'course'
+                ? `将移除该课程内的 ${
+                    documents.filter((d) => d.folderId === pendingDelete.folder.id).length
+                  } 个文件副本与 ${
+                    notes.filter((n) => n.folderId === pendingDelete.folder.id).length
+                  } 篇笔记，不会影响电脑中的原始文件。`
+                : pendingDelete.kind === 'subfolder'
+                  ? pendingDelete.fileCount === 0 && pendingDelete.subCount === 0
+                    ? '将删除该空文件夹。'
+                    : `将一并移除其中的 ${
+                        pendingDelete.subCount > 0 ? `${pendingDelete.subCount} 个子文件夹和 ` : ''
+                      }${pendingDelete.fileCount} 个文件副本，不会影响电脑中的原始文件。`
+                  : pendingDelete.kind === 'notes'
+                    ? '删除后该笔记内容将从本地移除，无法撤销。'
+                    : `将从当前课程移除${
+                        pendingDelete.subPaths.length > 0
+                          ? ` ${pendingDelete.subPaths.length} 个文件夹`
+                          : ''
+                      }${
+                        pendingDelete.subPaths.length > 0 && pendingDelete.docIds.length > 0
+                          ? '和'
+                          : ''
+                      }${
+                        pendingDelete.docIds.length > 0
+                          ? ` ${pendingDelete.docIds.length} 个文件副本`
+                          : ''
+                      }及相关批注，不会影响电脑中的原始文件。`}
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmDeleteSubfolder(null)}
+                onClick={() => setPendingDelete(null)}
                 className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
               >
                 取消
@@ -3307,54 +3367,34 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={() => {
-                  const target = confirmDeleteSubfolder
-                  setConfirmDeleteSubfolder(null)
-                  if (onDeleteSubfolder(target.folderId, target.fullPath)) {
-                    setCurrentSubPath((prev) =>
-                      remapPathAfterSubfolderDelete(prev, target.fullPath),
-                    )
+                  const target = pendingDelete
+                  setPendingDelete(null)
+                  if (target.kind === 'course') {
+                    onDeleteFolder(target.folder.id)
+                  } else if (target.kind === 'subfolder') {
+                    if (onDeleteSubfolder(target.folderId, target.fullPath)) {
+                      setCurrentSubPath((prev) =>
+                        remapPathAfterSubfolderDelete(prev, target.fullPath),
+                      )
+                      clearSelection()
+                    }
+                  } else if (target.kind === 'notes') {
+                    onDeleteNotes(target.noteIds)
+                    setSelectedNoteIds(new Set())
+                    if (activeNoteId && target.noteIds.includes(activeNoteId)) {
+                      setActiveNoteId(null)
+                    }
+                  } else {
+                    if (target.docIds.length > 0) {
+                      onDeleteDocs(target.docIds)
+                    }
+                    for (const sp of target.subPaths) {
+                      if (onDeleteSubfolder(target.folderId, sp)) {
+                        setCurrentSubPath((prev) => remapPathAfterSubfolderDelete(prev, sp))
+                      }
+                    }
                     clearSelection()
                   }
-                }}
-                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
-              >
-                确认删除
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Course Confirmation Dialog */}
-      {confirmDeleteFolder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setConfirmDeleteFolder(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#12151c] p-5 shadow-2xl"
-          >
-            <h3 className="text-sm font-semibold text-zinc-100">
-              确认删除课程「{confirmDeleteFolder.name}」？
-            </h3>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-              将移除该课程内的{' '}
-              {documents.filter((d) => d.folderId === confirmDeleteFolder.id).length} 条文件记录与{' '}
-              {notes.filter((n) => n.folderId === confirmDeleteFolder.id).length}{' '}
-              篇课程笔记（不影响硬盘源文件）。
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                onClick={() => setConfirmDeleteFolder(null)}
-                className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => {
-                  onDeleteFolder(confirmDeleteFolder.id)
-                  setConfirmDeleteFolder(null)
                 }}
                 className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
               >
