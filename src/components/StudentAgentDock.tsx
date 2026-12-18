@@ -29,11 +29,17 @@ import {
   compressCourseMapWithAi,
   loadByokConfig,
   saveByokConfig,
-  streamByokCloudChat,
+  streamAgentWithTools,
   type AgentMessage,
   type AgentTraceEvent,
   type ByokConfig,
 } from '../api/agentClient'
+import {
+  executeAgentTool,
+  getAvailableAgentTools,
+  getFriendlyToolTitle,
+  resolveCitationToDocPage,
+} from '../lib/agentTools'
 import {
   deleteArchivedConversation,
   formatConversationMarkdown,
@@ -47,8 +53,15 @@ import {
   upsertArchivedConversation,
   type ArchivedConversation,
 } from '../lib/chatArchive'
-import { saveExportFile } from '../lib/export'
+import { getDesktopBridge, saveExportFile, type McpServerConfig } from '../lib/export'
 import { formatRagPromptContext, retrieveCourseContextHybrid } from '../lib/courseRag'
+import {
+  deleteLearnerMemory,
+  formatLearnerMemoryForPrompt,
+  getMemoriesForCourse,
+  upsertLearnerMemory,
+  type LearnerMemoryItem,
+} from '../lib/learnerMemory'
 import {
   advanceReviewTopic,
   buildAdaptivePromptContext,
@@ -92,6 +105,8 @@ export interface StudentAgentDockProps {
     quote: string
     comment: string
   }) => void
+  onJumpToPage?: (docId: string, pageNumber: number) => void
+  onUpdateDocumentPages?: (docId: string, pages: Record<number, string>) => void
   onNotify?: (text: string, type?: 'info' | 'success' | 'error') => void
 }
 
@@ -109,6 +124,8 @@ export function StudentAgentDock({
   qsSettings,
   onSaveToNewNote,
   onSaveToPageAnnotation,
+  onJumpToPage,
+  onUpdateDocumentPages,
   onNotify,
 }: StudentAgentDockProps) {
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig(qsSettings))
@@ -145,6 +162,14 @@ export function StudentAgentDock({
   )
   const [compressingMap, setCompressingMap] = useState(false)
   const [telemetryTick, setTelemetryTick] = useState(0)
+  const [memoryTick, setMemoryTick] = useState(0)
+  const [newMemoryDraft, setNewMemoryDraft] = useState('')
+  const [mcpOpen, setMcpOpen] = useState(false)
+  const [mcpJsonDraft, setMcpJsonDraft] = useState('{\n  "servers": []\n}')
+  const [mcpStatuses, setMcpStatuses] = useState<
+    Array<{ id: string; name: string; connected: boolean; toolCount: number; error?: string }>
+  >([])
+  const [savingMcp, setSavingMcp] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
@@ -160,12 +185,41 @@ export function StudentAgentDock({
 
   const courseName = activeFolder?.name || '综合学习'
 
-  // Live refresh when DocumentReader writes new dwell/revisit/lookup telemetry
+  // Live refresh when DocumentReader writes new dwell/revisit/lookup telemetry or Agent updates memory
   useEffect(() => {
     const onTelemetry = () => setTelemetryTick((n) => n + 1)
+    const onMemory = () => setMemoryTick((n) => n + 1)
     window.addEventListener('qs-telemetry-updated', onTelemetry)
-    return () => window.removeEventListener('qs-telemetry-updated', onTelemetry)
+    window.addEventListener('qs-memory-updated', onMemory)
+    return () => {
+      window.removeEventListener('qs-telemetry-updated', onTelemetry)
+      window.removeEventListener('qs-memory-updated', onMemory)
+    }
   }, [])
+
+  // Load external MCP config/status when Settings tab opens in desktop app
+  useEffect(() => {
+    if (!open || subTab !== 'settings') return
+    const bridge = getDesktopBridge()
+    if (!bridge?.mcpGetConfig) return
+    let cancelled = false
+    Promise.all([
+      bridge.mcpGetConfig().catch(() => ({ servers: [] as McpServerConfig[] })),
+      bridge.mcpStatuses ? bridge.mcpStatuses().catch(() => []) : Promise.resolve([]),
+    ]).then(([cfg, statuses]) => {
+      if (cancelled) return
+      setMcpJsonDraft(JSON.stringify(cfg, null, 2))
+      setMcpStatuses(statuses)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, subTab])
+
+  const courseMemories: LearnerMemoryItem[] = useMemo(() => {
+    void memoryTick
+    return getMemoriesForCourse(activeFolder?.id ?? 'default')
+  }, [activeFolder?.id, memoryTick])
 
   // Build transparent local Learner Profile & Dot-style proactive suggestions
   const learnerProfile = useMemo(
@@ -321,6 +375,7 @@ export function StudentAgentDock({
 
     try {
       const adaptiveCtx = buildAdaptivePromptContext(learnerProfile, activeDoc, currentReadingPage)
+      const memoryBlock = formatLearnerMemoryForPrompt(learnerProfile.folderId)
 
       // Hybrid Course RAG: Embedded ONNX semantic encoder + BM25 fused via RRF (falls back to BM25 on web)
       const ragResult = await retrieveCourseContextHybrid({
@@ -336,7 +391,9 @@ export function StudentAgentDock({
       if (ctrl.signal.aborted) return
 
       const ragPromptBlock = formatRagPromptContext(ragResult)
-      const fullAdaptiveCtx = [adaptiveCtx, ragPromptBlock].filter(Boolean).join('\n\n')
+      const fullAdaptiveCtx = [adaptiveCtx, memoryBlock, ragPromptBlock].filter(Boolean).join('\n\n')
+      const availableTools = await getAvailableAgentTools()
+      if (ctrl.signal.aborted) return
 
       // Silently record meaningful questions into the spaced-review ledger (non-intrusive)
       if (!overridePrompt) {
@@ -515,7 +572,26 @@ export function StudentAgentDock({
       }
 
       try {
-        await streamByokCloudChat(byok, prevMessagesForApi, fullAdaptiveCtx, callbacks, ctrl.signal)
+        await streamAgentWithTools({
+          cfg: byok,
+          history: prevMessagesForApi,
+          adaptiveContext: fullAdaptiveCtx,
+          tools: availableTools,
+          getToolTitle: (name, args) => getFriendlyToolTitle(name, args),
+          executeTool: (name, args) =>
+            executeAgentTool(name, args, {
+              folder: activeFolder,
+              documents,
+              notes,
+              annotationsMap,
+              activeDoc,
+              currentPage: currentReadingPage,
+              onJumpToPage,
+              onUpdateDocumentPages,
+            }),
+          callbacks,
+          signal: ctrl.signal,
+        })
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
           setMessages((prev) => {
@@ -810,7 +886,22 @@ export function StudentAgentDock({
                     {msg.content ? (
                       <div
                         className="qs-markdown-preview text-[13.5px] leading-relaxed text-zinc-200 space-y-2 break-words"
-                        dangerouslySetInnerHTML={{ __html: renderMarkdownWithMath(msg.content) }}
+                        onClick={(e) => {
+                          const btn = (e.target as HTMLElement | null)?.closest(
+                            '[data-cite-doc]',
+                          ) as HTMLElement | null
+                          if (!btn || !onJumpToPage) return
+                          const docId = btn.getAttribute('data-cite-doc')
+                          const page = Number(btn.getAttribute('data-cite-page') || '1')
+                          if (docId) onJumpToPage(docId, page)
+                        }}
+                        dangerouslySetInnerHTML={{
+                          __html: decorateClickableCitations(
+                            renderMarkdownWithMath(msg.content),
+                            documents,
+                            activeFolder?.id,
+                          ),
+                        }}
                       />
                     ) : isLastStreaming ? (
                       <div className="text-xs text-zinc-500">思考中…</div>
@@ -1124,6 +1215,65 @@ export function StudentAgentDock({
             </div>
           )}
 
+          {/* Structured Semantic Long-Term Memory (transparent & user-editable) */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11.5px] font-medium text-zinc-300">长期记忆</span>
+              <span className="text-[10.5px] text-zinc-500">{courseMemories.length} 条</span>
+            </div>
+            {courseMemories.length === 0 ? (
+              <p className="text-[11px] text-zinc-500">
+                对话中识别到的易错点或讲解偏好会自动沉淀在这里，也可手动添加。
+              </p>
+            ) : (
+              <div className="space-y-1">
+                {courseMemories.slice(0, 12).map((mem) => (
+                  <div
+                    key={mem.id}
+                    className="group flex items-start justify-between gap-2 rounded-lg bg-zinc-950/60 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1 text-zinc-300 leading-relaxed">
+                      <span className="mr-1.5 text-[10px] text-zinc-500">
+                        {mem.category === 'weakness'
+                          ? '易错'
+                          : mem.category === 'mastered'
+                            ? '已掌握'
+                            : '偏好'}
+                      </span>
+                      <span>{mem.fact}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteLearnerMemory(mem.id)}
+                      className="mt-0.5 shrink-0 rounded p-0.5 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-zinc-300"
+                      title="删除记忆"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <input
+              value={newMemoryDraft}
+              onChange={(e) => setNewMemoryDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newMemoryDraft.trim()) {
+                  e.preventDefault()
+                  upsertLearnerMemory({
+                    folderId: learnerProfile.folderId,
+                    category: 'preference',
+                    fact: newMemoryDraft.trim(),
+                    source: 'user',
+                  })
+                  setNewMemoryDraft('')
+                }
+              }}
+              placeholder="手动添加一条偏好或薄弱点，回车保存…"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+            />
+          </div>
+
           {/* Compressed Course Map */}
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -1407,10 +1557,133 @@ export function StudentAgentDock({
               onChange={(patch) => setByok((p) => ({ ...p, ...patch }))}
             />
           </div>
+
+          {/* Collapsible External MCP Protocol Config (Desktop only, quiet by default) */}
+          {Boolean(getDesktopBridge()?.mcpGetConfig) && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => setMcpOpen((v) => !v)}
+                className="flex w-full items-center justify-between text-left"
+              >
+                <span className="text-xs font-medium text-zinc-200">MCP 工具服务</span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                  {mcpStatuses.filter((s) => s.connected).length > 0
+                    ? `${mcpStatuses.filter((s) => s.connected).length} 已连接`
+                    : '未配置'}
+                  {mcpOpen ? (
+                    <ChevronDown className="h-3 w-3" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3" />
+                  )}
+                </span>
+              </button>
+
+              {mcpOpen && (
+                <div className="space-y-2 pt-1">
+                  {mcpStatuses.length > 0 && (
+                    <div className="space-y-1">
+                      {mcpStatuses.map((st) => (
+                        <div
+                          key={st.id}
+                          className="flex items-center justify-between rounded-lg bg-zinc-950/60 px-2 py-1 text-[11px]"
+                        >
+                          <span className="truncate text-zinc-300">{st.name}</span>
+                          <span className={st.connected ? 'text-emerald-400' : 'text-zinc-500'}>
+                            {st.connected ? `${st.toolCount} 工具` : st.error || '离线'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    rows={6}
+                    value={mcpJsonDraft}
+                    onChange={(e) => setMcpJsonDraft(e.target.value)}
+                    spellCheck={false}
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10.5px] leading-relaxed text-zinc-300 outline-none focus:border-zinc-600"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-zinc-500">
+                      支持标准 MCP stdio / HTTP 服务配置
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingMcp}
+                      onClick={async () => {
+                        const bridge = getDesktopBridge()
+                        if (!bridge?.mcpSaveConfig) return
+                        setSavingMcp(true)
+                        try {
+                          const parsed = JSON.parse(mcpJsonDraft) as {
+                            servers?: McpServerConfig[]
+                          }
+                          if (!parsed || !Array.isArray(parsed.servers)) {
+                            throw new Error('JSON 需包含 servers 数组')
+                          }
+                          const saved = await bridge.mcpSaveConfig({ servers: parsed.servers })
+                          setMcpJsonDraft(JSON.stringify(saved, null, 2))
+                          if (bridge.mcpListTools) await bridge.mcpListTools().catch(() => [])
+                          if (bridge.mcpStatuses) {
+                            setMcpStatuses(await bridge.mcpStatuses().catch(() => []))
+                          }
+                          onNotify?.('MCP 配置已生效', 'success')
+                        } catch (err) {
+                          onNotify?.(
+                            err instanceof Error ? `配置无效：${err.message}` : 'JSON 格式错误',
+                            'error',
+                          )
+                        } finally {
+                          setSavingMcp(false)
+                        }
+                      }}
+                      className="rounded-md bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-950 hover:bg-white disabled:opacity-40"
+                    >
+                      {savingMcp ? '连接中…' : '保存并连接'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </aside>
   )
+}
+
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+}
+
+/**
+ * Turns inline [DocTitle · P12] citations in rendered HTML (outside HTML tags)
+ * into clickable jump-to-page buttons.
+ */
+function decorateClickableCitations(
+  html: string,
+  documents: DocumentItem[],
+  folderId?: string,
+): string {
+  if (!html || documents.length === 0) return html
+  // Split by HTML tags so we only replace text nodes
+  const parts = html.split(/(<[^>]+>)/g)
+  let inCode = false
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i]
+    if (seg.startsWith('<')) {
+      if (/^<(?:code|pre)\b/i.test(seg)) inCode = true
+      else if (/^<\/(?:code|pre)>/i.test(seg)) inCode = false
+      continue
+    }
+    if (inCode || !seg.includes('[')) continue
+    parts[i] = seg.replace(/\[([^\[\]]{2,80}\s*[·•,]\s*[Pp]\.?\d+)\]/g, (full, inner: string) => {
+      const target = resolveCitationToDocPage(inner, documents, folderId)
+      if (!target) return full
+      return `<button type="button" data-cite-doc="${escapeAttr(target.docId)}" data-cite-page="${target.pageNumber}" class="inline-flex items-center rounded border border-blue-500/30 bg-blue-500/10 px-1.5 py-0 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors align-baseline mx-0.5 cursor-pointer" title="跳转到 ${escapeAttr(target.docTitle)} 第 ${target.pageNumber} 页">${inner}</button>`
+    })
+  }
+  return parts.join('')
 }
 
 function CompactTracePill({

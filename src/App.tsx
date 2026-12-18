@@ -46,6 +46,7 @@ const SettingsView = lazy(() =>
 const StudentAgentDock = lazy(() =>
   import('./components/StudentAgentDock').then((m) => ({ default: m.StudentAgentDock })),
 )
+import { indexCourseFolderSilently } from './lib/courseIndexer'
 import { detectDocumentKind } from './lib/documents'
 import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf'
 import { getDesktopBridge, syncDownloadDirToDesktop } from './lib/export'
@@ -56,6 +57,7 @@ import {
   updateUploadedDocumentMeta,
 } from './lib/localDb'
 import {
+  getDocumentReadingState,
   loadAnnotationsMap,
   loadCourseNotes,
   loadDocOverrides,
@@ -64,6 +66,7 @@ import {
   saveAnnotationsMap,
   saveCourseNotes,
   saveDocOverrides,
+  saveDocumentReadingState,
   saveFolders,
   saveSettings,
   slugify,
@@ -914,6 +917,58 @@ export function App() {
     [annotationsMap, handleChangeAnnotations, notify],
   )
 
+  const handleJumpToDocPage = useCallback(
+    (docId: string, pageNumber: number) => {
+      const targetDoc = documents.find((d) => d.id === docId)
+      if (!targetDoc) return
+      const existing = getDocumentReadingState(docId)
+      saveDocumentReadingState(docId, {
+        pageNumber: Math.max(1, Math.round(pageNumber)),
+        scale: existing?.scale ?? 1.0,
+        scrollTop: 0,
+        scrollLeft: 0,
+      })
+      handleOpenDoc(targetDoc)
+      requestAnimationFrame(() => {
+        window.dispatchEvent(
+          new CustomEvent('qs-jump-to-page', {
+            detail: { docId, pageNumber: Math.max(1, Math.round(pageNumber)) },
+          }),
+        )
+      })
+    },
+    [documents, handleOpenDoc],
+  )
+
+  const handleUpdateDocumentPages = useCallback(
+    (docId: string, extractedPages: Record<number, string>) => {
+      setDocuments((prev) =>
+        prev.map((d) => (d.id === docId ? { ...d, extractedPages } : d)),
+      )
+    },
+    [],
+  )
+
+  // Silent background full-course PDF text extraction so unopened PDFs are searchable by Hybrid RAG & Agent tools
+  useEffect(() => {
+    const targetFolderId = currentActiveFolder?.id
+    if (!targetFolderId || documents.length === 0) return
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => {
+      void indexCourseFolderSilently({
+        folderId: targetFolderId,
+        documents,
+        localFileMap,
+        onDocExtracted: handleUpdateDocumentPages,
+        signal: ctrl.signal,
+      })
+    }, 1200)
+    return () => {
+      clearTimeout(timer)
+      ctrl.abort()
+    }
+  }, [currentActiveFolder?.id, documents.length, localFileMap, handleUpdateDocumentPages])
+
   const toastBanner = toast ? (
     <div
       className={`fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
@@ -989,6 +1044,8 @@ export function App() {
               activeDoc={null}
               qsSettings={settings}
               onSaveToNewNote={handleSaveAgentToNewNote}
+              onJumpToPage={handleJumpToDocPage}
+              onUpdateDocumentPages={handleUpdateDocumentPages}
               onNotify={notify}
             />
           </Suspense>
@@ -1272,6 +1329,8 @@ export function App() {
             qsSettings={settings}
             onSaveToNewNote={handleSaveAgentToNewNote}
             onSaveToPageAnnotation={handleSaveAgentToPageAnnotation}
+            onJumpToPage={handleJumpToDocPage}
+            onUpdateDocumentPages={handleUpdateDocumentPages}
             onNotify={notify}
           />
         </Suspense>

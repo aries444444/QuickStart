@@ -646,6 +646,9 @@ export function DocumentReader({
     }
   }, [persistCurrentReadingState])
 
+  const nonPdfExtractedCount =
+    activeDoc.kind === 'pdf' ? 0 : Object.keys(activeDoc.extractedPages ?? {}).length
+
   // Load document on switch (and restore last reading position if enabled in Settings)
   useEffect(() => {
     if (!activeDoc) return
@@ -711,7 +714,22 @@ export function DocumentReader({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDoc.id, activeDoc.kind, activeDoc.url, activeDoc.extractedPages, localFile])
+  }, [activeDoc.id, activeDoc.kind, activeDoc.url, nonPdfExtractedCount, localFile])
+
+  // Listen for clickable citation jump requests from AI Tutor
+  useEffect(() => {
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<{ docId?: string; pageNumber?: number }>).detail
+      if (!detail || detail.docId !== activeDoc.id) return
+      const target = Math.min(Math.max(1, Math.round(detail.pageNumber || 1)), Math.max(1, numPages))
+      setPageNumber(target)
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+    }
+    window.addEventListener('qs-jump-to-page', onJump)
+    return () => window.removeEventListener('qs-jump-to-page', onJump)
+  }, [activeDoc.id, numPages])
 
   // Render PDF page + selectable text layer + automatic OCR when a PDF page is a scan
   useEffect(() => {

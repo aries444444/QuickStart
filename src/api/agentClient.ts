@@ -1,4 +1,5 @@
 import type { AppSettings } from '../types'
+import type { OpenAiToolDefinition, ToolExecutionResult } from '../lib/agentTools'
 
 export type AgentMode = 'socratic' | 'explain' | 'coach' | 'sprint'
 export type AgentRunTarget = 'local' | 'cloud'
@@ -311,9 +312,249 @@ export async function streamQuickStartAgent(
 
 const UNIFIED_ADAPTIVE_SYSTEM_PROMPT =
   '你是 QuickStart 内置的学生学习导师（纯语言模型）。你采用自然、直接、高质量的「我问你答」对话方式：\n' +
-  '1) 根据学生问题和下方提供的【学生学习画像】自适应调整讲解深浅——对学生的卡壳点与薄弱环节先给直观比喻再分步拆解，对已熟悉的概念简洁直击要点；\n' +
-  '2) 如果学生明确要自己思考或给了一段错误解法，先精准定位错误步骤并引导，不要冗长说教；\n' +
-  '3) 所有数学与理工公式统一使用标准 LaTeX（$...$ / $$...$$），推导严密、表达干净克制。'
+  '1) 根据学生问题和下方提供的【学生学习画像】与【长期学习记忆】自适应调整讲解深浅——对卡壳点与易错处先给直观直觉再分步拆解，对已掌握的概念简洁直击要点；\n' +
+  '2) 你拥有自主调用工作区工具与 MCP 工具的能力：涉及课程概念、定理、例题或跨页引用时，主动调用 search_course / read_document_page / read_course_notes 查证原文，不要编造未查证的教材原话；\n' +
+  '3) 引用课程文档某一页时，统一写成 `[文档标题 · P页码]`（例如 `[Lecture 5 · P12]`），方便学生一键点击跳转定位；\n' +
+  '4) 仅当对话中明确暴露重要易错点、扎实掌握项或讲解偏好时，才偶尔调用 save_learner_memory 记录一条简短记忆；\n' +
+  '5) 所有数学与理工公式统一使用标准 LaTeX（$...$ / $$...$$），表达干净克制。'
+
+interface ToolCallAccum {
+  id: string
+  name: string
+  arguments: string
+}
+
+type ChatWireMessage =
+  | { role: 'system' | 'user'; content: string }
+  | {
+      role: 'assistant'
+      content: string | null
+      tool_calls?: Array<{
+        id: string
+        type: 'function'
+        function: { name: string; arguments: string }
+      }>
+    }
+  | { role: 'tool'; tool_call_id: string; name: string; content: string }
+
+/**
+ * True Multi-Step Streaming Agent Loop with OpenAI-compatible Tool Calling (Workspace + MCP tools).
+ * Automatically falls back to plain streaming if a model endpoint does not support `tools`.
+ */
+export async function streamAgentWithTools(options: {
+  cfg: ByokConfig
+  history: Array<{ role: 'user' | 'assistant'; content: string }>
+  adaptiveContext: string
+  tools: OpenAiToolDefinition[]
+  executeTool: (name: string, args: Record<string, unknown>) => Promise<ToolExecutionResult>
+  getToolTitle?: (name: string, args: Record<string, unknown>) => string
+  callbacks: AgentStreamCallbacks
+  signal?: AbortSignal
+  maxSteps?: number
+}): Promise<void> {
+  const {
+    cfg,
+    history,
+    adaptiveContext,
+    tools,
+    executeTool,
+    getToolTitle,
+    callbacks,
+    signal,
+    maxSteps = 5,
+  } = options
+
+  if (!cfg.apiKey.trim() && !/localhost|127\.0\.0\.1/i.test(cfg.baseUrl)) {
+    throw new Error('请先在「设置」填入 API Key')
+  }
+
+  if (!tools.length) {
+    return streamByokCloudChat(cfg, history, adaptiveContext, callbacks, signal)
+  }
+
+  const systemContent = adaptiveContext.trim()
+    ? `${UNIFIED_ADAPTIVE_SYSTEM_PROMPT}\n\n${adaptiveContext}`
+    : UNIFIED_ADAPTIVE_SYSTEM_PROMPT
+
+  const endpoint = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (cfg.apiKey.trim()) headers.Authorization = `Bearer ${cfg.apiKey.trim()}`
+
+  const wireMessages: ChatWireMessage[] = [
+    { role: 'system', content: systemContent },
+    ...history.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+  ]
+
+  let accumulatedAnswer = ''
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+
+    const isLastAllowedStep = step === maxSteps - 1
+    const bodyObj: Record<string, unknown> = {
+      model: cfg.model,
+      stream: true,
+      temperature: 0.4,
+      messages: wireMessages,
+    }
+    if (!isLastAllowedStep) {
+      bodyObj.tools = tools
+      bodyObj.tool_choice = 'auto'
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+      signal,
+    })
+
+    // Graceful fallback if provider/model does not support function calling on step 0
+    if ((res.status === 400 || res.status === 422) && step === 0) {
+      const errTxt = await res.text().catch(() => '')
+      if (/tool|function|unsupported|not support/i.test(errTxt)) {
+        return streamByokCloudChat(cfg, history, adaptiveContext, callbacks, signal)
+      }
+      throw new Error(`API 请求失败 (${res.status}): ${errTxt.slice(0, 180)}`)
+    }
+
+    if (!res.ok || !res.body) {
+      const txt = await res.text().catch(() => res.statusText)
+      throw new Error(`API 请求失败 (${res.status}): ${txt.slice(0, 180)}`)
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+    let stepText = ''
+    let announcedReasoning = false
+    let doneReached = false
+    const toolMap = new Map<number, ToolCallAccum>()
+
+    try {
+      while (!doneReached) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split(/\r?\n/)
+        buffer = lines.pop() || ''
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line.startsWith('data:')) continue
+          const dataStr = line.slice(5).trim()
+          if (dataStr === '[DONE]') {
+            doneReached = true
+            break
+          }
+          try {
+            const pkt = JSON.parse(dataStr)
+            const delta = pkt?.choices?.[0]?.delta
+            if (!delta) continue
+
+            if (delta.reasoning_content && !announcedReasoning) {
+              announcedReasoning = true
+              callbacks.onStep?.({ id: `reasoning-${step}`, title: '思考中', status: 'running' })
+            }
+
+            if (typeof delta.content === 'string' && delta.content) {
+              if (announcedReasoning) {
+                callbacks.onStep?.({ id: `reasoning-${step}`, title: '思考完成', status: 'done' })
+                announcedReasoning = false
+              }
+              stepText += delta.content
+              accumulatedAnswer += delta.content
+              callbacks.onToken?.({ text: delta.content })
+            }
+
+            if (Array.isArray(delta.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const idx = typeof tc.index === 'number' ? tc.index : 0
+                const curr = toolMap.get(idx) ?? {
+                  id: `call_${step}_${idx}`,
+                  name: '',
+                  arguments: '',
+                }
+                if (typeof tc.id === 'string' && tc.id) curr.id = tc.id
+                if (typeof tc.function?.name === 'string' && tc.function.name) {
+                  curr.name += tc.function.name
+                }
+                if (typeof tc.function?.arguments === 'string' && tc.function.arguments) {
+                  curr.arguments += tc.function.arguments
+                }
+                toolMap.set(idx, curr)
+              }
+            }
+          } catch {
+            // Ignore partial SSE JSON frames
+          }
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined)
+    }
+
+    if (announcedReasoning) {
+      callbacks.onStep?.({ id: `reasoning-${step}`, title: '思考完成', status: 'done' })
+    }
+
+    const calledTools = Array.from(toolMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v)
+      .filter((tc) => tc.name.trim().length > 0)
+
+    if (calledTools.length === 0) {
+      break
+    }
+
+    // Record assistant tool_calls turn in wire history
+    wireMessages.push({
+      role: 'assistant',
+      content: stepText || null,
+      tool_calls: calledTools.map((tc) => ({
+        id: tc.id,
+        type: 'function',
+        function: { name: tc.name, arguments: tc.arguments || '{}' },
+      })),
+    })
+
+    // Execute every requested tool and feed results back to the model
+    for (const tc of calledTools) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      let parsedArgs: Record<string, unknown> = {}
+      try {
+        const parsed = JSON.parse(tc.arguments || '{}')
+        if (parsed && typeof parsed === 'object') parsedArgs = parsed as Record<string, unknown>
+      } catch {
+        parsedArgs = {}
+      }
+
+      const displayTitle = getToolTitle ? getToolTitle(tc.name, parsedArgs) : tc.name
+      callbacks.onToolCall?.({ id: tc.id, name: displayTitle, args: parsedArgs })
+
+      const execRes = await executeTool(tc.name, parsedArgs)
+      callbacks.onToolResult?.({
+        id: tc.id,
+        name: displayTitle,
+        summary: execRes.summary,
+        ok: execRes.ok,
+      })
+
+      wireMessages.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        name: tc.name,
+        content: execRes.content.slice(0, 6000),
+      })
+    }
+  }
+
+  callbacks.onDone?.({
+    messageId: `chat-${Date.now()}`,
+    fullText: accumulatedAnswer,
+    modelUsed: cfg.model,
+  })
+}
 
 /**
  * Direct BYOK OpenAI-compatible SSE streaming (requires zero local Python backend).

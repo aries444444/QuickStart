@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { McpClientManager } from './mcpClient.mjs'
 import { LocalOnnxRagService } from './ragService.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -51,6 +52,7 @@ let staticServer = null
 let mainWindow = null
 let configuredDownloadDir = ''
 let ragService = null
+let mcpManager = null
 
 function getRagService() {
   if (!ragService) {
@@ -62,6 +64,16 @@ function getRagService() {
     })
   }
   return ragService
+}
+
+function getMcpManager() {
+  if (!mcpManager) {
+    mcpManager = new McpClientManager({
+      userDataDir: app.getPath('userData'),
+      log,
+    })
+  }
+  return mcpManager
 }
 
 function sanitizeFileName(name) {
@@ -83,6 +95,44 @@ function registerIpcHandlers() {
     } catch (err) {
       log(`rag-search failed: ${err?.message || err}`)
       return { ok: false, available: false, results: [], error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:mcp-get-config', async () => {
+    try {
+      return getMcpManager().getConfig()
+    } catch {
+      return { servers: [] }
+    }
+  })
+
+  ipcMain.handle('quickstart:mcp-save-config', async (_, nextConfig) => {
+    return await getMcpManager().saveConfig(nextConfig)
+  })
+
+  ipcMain.handle('quickstart:mcp-list-tools', async () => {
+    try {
+      return await getMcpManager().listAllTools()
+    } catch (err) {
+      log(`mcp-list-tools failed: ${err?.message || err}`)
+      return []
+    }
+  })
+
+  ipcMain.handle('quickstart:mcp-call-tool', async (_, payload) => {
+    try {
+      const { namespacedName, args } = payload || {}
+      return await getMcpManager().callTool(namespacedName, args || {})
+    } catch (err) {
+      return { ok: false, text: err?.message || String(err), isError: true }
+    }
+  })
+
+  ipcMain.handle('quickstart:mcp-statuses', async () => {
+    try {
+      return getMcpManager().getStatuses()
+    } catch {
+      return []
     }
   })
 
@@ -474,9 +524,17 @@ if (!gotSingleInstanceLock) {
     createWindow()
   })
 
+  app.on('before-quit', () => {
+    if (ragService) void ragService.unload()
+    if (mcpManager) void mcpManager.shutdownAll()
+  })
+
   app.on('window-all-closed', () => {
     if (ragService) {
       void ragService.unload()
+    }
+    if (mcpManager) {
+      void mcpManager.shutdownAll()
     }
     if (staticServer) {
       staticServer.close()

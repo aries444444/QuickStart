@@ -33,6 +33,37 @@ interface DesktopBridge {
     embeddedCount?: number
     elapsedMs?: number
   }>
+  mcpGetConfig?: () => Promise<{ servers: McpServerConfig[] }>
+  mcpSaveConfig?: (config: { servers: McpServerConfig[] }) => Promise<{ servers: McpServerConfig[] }>
+  mcpListTools?: () => Promise<
+    Array<{
+      serverId: string
+      serverName: string
+      name: string
+      namespacedName: string
+      description?: string
+      inputSchema?: Record<string, unknown>
+    }>
+  >
+  mcpCallTool?: (
+    namespacedName: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; text: string; isError?: boolean }>
+  mcpStatuses?: () => Promise<
+    Array<{ id: string; name: string; connected: boolean; toolCount: number; error?: string }>
+  >
+}
+
+export interface McpServerConfig {
+  id: string
+  name: string
+  transport: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+  enabled: boolean
 }
 
 interface FsDirectoryHandleLike {

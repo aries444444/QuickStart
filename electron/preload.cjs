@@ -11,4 +11,10 @@ contextBridge.exposeInMainWorld('quickstartDesktop', {
   renderHtmlToPdf: (payload) => ipcRenderer.invoke('quickstart:render-html-to-pdf', payload),
   ragStatus: () => ipcRenderer.invoke('quickstart:rag-status'),
   ragSearch: (payload) => ipcRenderer.invoke('quickstart:rag-search', payload),
+  mcpGetConfig: () => ipcRenderer.invoke('quickstart:mcp-get-config'),
+  mcpSaveConfig: (config) => ipcRenderer.invoke('quickstart:mcp-save-config', config),
+  mcpListTools: () => ipcRenderer.invoke('quickstart:mcp-list-tools'),
+  mcpCallTool: (namespacedName, args) =>
+    ipcRenderer.invoke('quickstart:mcp-call-tool', { namespacedName, args }),
+  mcpStatuses: () => ipcRenderer.invoke('quickstart:mcp-statuses'),
 })
