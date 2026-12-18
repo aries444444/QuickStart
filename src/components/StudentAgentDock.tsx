@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Archive,
@@ -9,19 +9,16 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Cloud,
   Copy,
   Download,
   FileText,
   Highlighter,
-  Laptop,
   Loader2,
   MessageSquarePlus,
   NotebookPen,
   Pencil,
   Pin,
   PinOff,
-  RefreshCw,
   Search,
   Square,
   Trash2,
@@ -29,20 +26,11 @@ import {
   X,
 } from 'lucide-react'
 import {
-  agentApi,
   compressCourseMapWithAi,
-  loadAgentBaseUrl,
-  loadAgentRunTarget,
   loadByokConfig,
-  saveAgentBaseUrl,
-  saveAgentRunTarget,
   saveByokConfig,
   streamByokCloudChat,
-  streamQuickStartAgent,
-  type AgentHealth,
   type AgentMessage,
-  type AgentModelEntry,
-  type AgentRunTarget,
   type AgentTraceEvent,
   type ByokConfig,
 } from '../api/agentClient'
@@ -52,7 +40,6 @@ import {
   groupConversationsByTime,
   loadChatArchive,
   matchesConversationQuery,
-  mergeRemoteSessionsIntoArchive,
   sanitizeDisplayModel,
   saveConversationMessages,
   setLastActiveConversationId,
@@ -61,7 +48,7 @@ import {
   type ArchivedConversation,
 } from '../lib/chatArchive'
 import { saveExportFile } from '../lib/export'
-import { formatRagPromptContext, retrieveCourseContext } from '../lib/courseRag'
+import { formatRagPromptContext, retrieveCourseContextHybrid } from '../lib/courseRag'
 import {
   advanceReviewTopic,
   buildAdaptivePromptContext,
@@ -124,14 +111,10 @@ export function StudentAgentDock({
   onSaveToPageAnnotation,
   onNotify,
 }: StudentAgentDockProps) {
-  const [baseUrl, setBaseUrl] = useState<string>(() => loadAgentBaseUrl())
-  const [baseUrlInput, setBaseUrlInput] = useState<string>(() => loadAgentBaseUrl())
-  const [runTarget, setRunTarget] = useState<AgentRunTarget>(() => loadAgentRunTarget())
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig(qsSettings))
   const [subTab, setSubTab] = useState<DockSubTab>('chat')
   const [width, setWidth] = useState<number>(416)
 
-  const [health, setHealth] = useState<AgentHealth | null>(null)
   const [sessions, setSessions] = useState<ArchivedConversation[]>(() => loadChatArchive().sessions)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
     const store = loadChatArchive()
@@ -147,7 +130,6 @@ export function StudentAgentDock({
     )
     return target ? (store.messagesBySession[target.id] ?? []) : []
   })
-  const [models, setModels] = useState<AgentModelEntry[]>([])
 
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyFilter, setHistoryFilter] = useState<'all' | 'course' | 'archived'>('all')
@@ -239,36 +221,11 @@ export function StudentAgentDock({
     }
   }, [])
 
-  const refreshBackend = useCallback(
-    async (targetBase = baseUrl) => {
-      try {
-        const [h, sRes, mRes] = await Promise.all([
-          agentApi.health(targetBase).catch(() => null),
-          agentApi.listSessions(targetBase).catch(() => null),
-          agentApi.listModels(targetBase).catch(() => null),
-        ])
-        setHealth(h)
-        if (mRes) setModels(mRes.models)
-
-        if (sRes?.sessions) {
-          const merged = mergeRemoteSessionsIntoArchive(sRes.sessions)
-          setSessions(merged.sessions)
-        } else {
-          setSessions(loadChatArchive().sessions)
-        }
-      } catch {
-        setHealth(null)
-        setSessions(loadChatArchive().sessions)
-      }
-    },
-    [baseUrl],
-  )
-
   useEffect(() => {
     if (open) {
-      void refreshBackend()
+      setSessions(loadChatArchive().sessions)
     }
-  }, [open, refreshBackend])
+  }, [open])
 
   useEffect(() => {
     setLastActiveConversationId(activeSessionId)
@@ -282,28 +239,7 @@ export function StudentAgentDock({
     }
     const localCached = loadChatArchive().messagesBySession[activeSessionId] ?? []
     setMessages(localCached)
-    if (activeSessionId.startsWith('byok-')) {
-      return
-    }
-    let cancelled = false
-    agentApi
-      .getMessages(baseUrl, activeSessionId)
-      .then((res) => {
-        if (!cancelled && res.messages.length > 0) {
-          setMessages(res.messages)
-          const updated = saveConversationMessages(activeSessionId, res.messages, undefined, {
-            touchTimestamp: false,
-          })
-          setSessions(updated.sessions)
-        }
-      })
-      .catch(() => {
-        // Keep local cached archive messages seamlessly when backend is offline
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [baseUrl, activeSessionId])
+  }, [activeSessionId])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -360,10 +296,6 @@ export function StudentAgentDock({
 
   if (!open) return null
 
-  const hasBackendCloudKey = models.some(
-    (m) => m.enabled && m.role !== 'student' && Boolean(m.hasApiKey),
-  )
-
   const handleNewChat = () => {
     if (streaming) abortRef.current?.abort()
     setActiveSessionId(null)
@@ -374,72 +306,64 @@ export function StudentAgentDock({
   const handleSend = async (overridePrompt?: string) => {
     const rawText = (overridePrompt ?? input).trim()
     if (!rawText || streaming || sendingRef.current) return
-    sendingRef.current = true
 
-    const adaptiveCtx = buildAdaptivePromptContext(learnerProfile, activeDoc, currentReadingPage)
-
-    // Pure-frontend Zero-Backend Course RAG (Okapi BM25 across all docs, notes & annotations in this course)
-    const ragResult = retrieveCourseContext({
-      query: rawText,
-      folderId: activeFolder?.id ?? '',
-      documents,
-      notes,
-      annotationsMap,
-      glossary: activeFolder?.glossary,
-      activeDocId: activeDoc?.id,
-      topK: 4,
-    })
-    const ragPromptBlock = formatRagPromptContext(ragResult)
-    const fullAdaptiveCtx = [adaptiveCtx, ragPromptBlock].filter(Boolean).join('\n\n')
-
-    // Silently record meaningful questions into the spaced-review ledger (non-intrusive)
-    if (!overridePrompt) {
-      recordStudyQuestionTopic(
-        learnerProfile.folderId,
-        rawText,
-        activeDoc
-          ? `${activeDoc.title}${currentReadingPage ? ` P${currentReadingPage}` : ''}`
-          : undefined,
-      )
-    }
-
-    let enrichedMessage = rawText
-    if (attachDocContext && activeDoc) {
-      const ctxHeader = docExcerpt
-        ? `【当前 QuickStart 阅读文档：${activeDoc.title}${currentReadingPage ? ` P${currentReadingPage}` : ''}】\n${docExcerpt}\n\n【我的问题】\n`
-        : `【当前 QuickStart 阅读文档：${activeDoc.title}】\n`
-      enrichedMessage = `${ctxHeader}${rawText}`
-    }
-
-    // Decide execution route cleanly:
-    // - 'local' -> local ScholarFlow backend (:8765) pinned to local self-trained model
-    // - 'cloud' -> if backend online & has a configured cloud model key -> backend cloud pool ('auto');
-    //              otherwise -> BYOK direct streaming straight from browser (works with 0 Python backend!)
-    const useByokDirect = runTarget === 'cloud' && !(health?.ok && hasBackendCloudKey)
-
-    if (
-      useByokDirect &&
-      !byok.apiKey.trim() &&
-      !/localhost|127\.0\.0\.1/i.test(byok.baseUrl)
-    ) {
-      sendingRef.current = false
+    if (!byok.apiKey.trim() && !/localhost|127\.0\.0\.1/i.test(byok.baseUrl)) {
       setSubTab('settings')
-      onNotify?.(
-        '云端模式需先在「设置」填入 API Key（支持 Gemini / OpenAI / DeepSeek / 硅基流动）',
-        'info',
-      )
+      onNotify?.('请先在「设置」填入 API Key', 'info')
       return
     }
 
-    const safeTitle = rawText.replace(/\s+/g, ' ').trim().slice(0, 40) || '新对话'
-    const safeSubject = courseName.replace(/\s+/g, ' ').trim().slice(0, 64) || '综合学习'
-    const now = new Date().toISOString()
+    sendingRef.current = true
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
     let sessionId = activeSessionId
-    let createdNewSession = false
+    let finalModelUsed: string | undefined = byok.model
 
-    if (useByokDirect) {
-      if (!sessionId || !sessionId.startsWith('byok-')) {
-        sessionId = `byok-${Date.now()}`
+    try {
+      const adaptiveCtx = buildAdaptivePromptContext(learnerProfile, activeDoc, currentReadingPage)
+
+      // Hybrid Course RAG: Embedded ONNX semantic encoder + BM25 fused via RRF (falls back to BM25 on web)
+      const ragResult = await retrieveCourseContextHybrid({
+        query: rawText,
+        folderId: activeFolder?.id ?? '',
+        documents,
+        notes,
+        annotationsMap,
+        glossary: activeFolder?.glossary,
+        activeDocId: activeDoc?.id,
+        topK: 4,
+      })
+      if (ctrl.signal.aborted) return
+
+      const ragPromptBlock = formatRagPromptContext(ragResult)
+      const fullAdaptiveCtx = [adaptiveCtx, ragPromptBlock].filter(Boolean).join('\n\n')
+
+      // Silently record meaningful questions into the spaced-review ledger (non-intrusive)
+      if (!overridePrompt) {
+        recordStudyQuestionTopic(
+          learnerProfile.folderId,
+          rawText,
+          activeDoc
+            ? `${activeDoc.title}${currentReadingPage ? ` P${currentReadingPage}` : ''}`
+            : undefined,
+        )
+      }
+
+      let enrichedMessage = rawText
+      if (attachDocContext && activeDoc) {
+        const ctxHeader = docExcerpt
+          ? `【当前 QuickStart 阅读文档：${activeDoc.title}${currentReadingPage ? ` P${currentReadingPage}` : ''}】\n${docExcerpt}\n\n【我的问题】\n`
+          : `【当前 QuickStart 阅读文档：${activeDoc.title}】\n`
+        enrichedMessage = `${ctxHeader}${rawText}`
+      }
+
+      const safeTitle = rawText.replace(/\s+/g, ' ').trim().slice(0, 40) || '新对话'
+      const safeSubject = courseName.replace(/\s+/g, ' ').trim().slice(0, 64) || '综合学习'
+      const now = new Date().toISOString()
+      let createdNewSession = false
+
+      if (!sessionId) {
+        sessionId = `chat-${Date.now()}`
         createdNewSession = true
         const created: ArchivedConversation = {
           id: sessionId,
@@ -456,171 +380,128 @@ export function StudentAgentDock({
         const updated = upsertArchivedConversation(created, [])
         setSessions(updated.sessions)
       }
-    } else {
-      if (!sessionId || sessionId.startsWith('byok-')) {
-        try {
-          const created = await agentApi.createSession(baseUrl, {
-            title: safeTitle,
-            subject: safeSubject,
-            mode: 'explain',
-          })
-          sessionId = created.id
-          createdNewSession = true
-          skipNextHistoryFetchRef.current = created.id
-          setActiveSessionId(created.id)
-          const updated = upsertArchivedConversation(
-            {
-              ...created,
-              source: runTarget === 'cloud' ? 'cloud' : 'local',
-            },
-            [],
-          )
-          setSessions(updated.sessions)
-        } catch (err) {
-          sendingRef.current = false
-          const detail = err instanceof Error ? err.message : '连接失败'
-          const isNetworkErr = /Failed to fetch|NetworkError|ECONNREFUSED|Load failed/i.test(
-            detail,
-          )
-          onNotify?.(
-            runTarget === 'local'
-              ? isNetworkErr
-                ? `未检测到本地服务 (${baseUrl})，请先启动本地服务或切换到「云端」`
-                : `本地服务请求失败：${detail.slice(0, 120)}`
-              : `云端服务请求失败：${detail.slice(0, 120)}`,
-            'error',
-          )
-          return
-        }
+
+      const baseMessages = createdNewSession ? [] : messages
+      const userMsg: AgentMessage = {
+        id: `u-${Date.now()}`,
+        sessionId,
+        role: 'user',
+        content: rawText,
+        trace: [],
+        createdAt: now,
       }
-    }
+      const asstId = `a-${Date.now()}`
+      const asstMsg: AgentMessage = {
+        id: asstId,
+        sessionId,
+        role: 'assistant',
+        content: '',
+        trace: [],
+        createdAt: now,
+      }
 
-    const baseMessages = createdNewSession ? [] : messages
-    const userMsg: AgentMessage = {
-      id: `u-${Date.now()}`,
-      sessionId,
-      role: 'user',
-      content: rawText,
-      trace: [],
-      createdAt: now,
-    }
-    const asstId = `a-${Date.now()}`
-    const asstMsg: AgentMessage = {
-      id: asstId,
-      sessionId,
-      role: 'assistant',
-      content: '',
-      trace: [],
-      createdAt: now,
-    }
+      const prevMessagesForApi = [...baseMessages, userMsg].map((m) => ({
+        role: m.role,
+        content: m.id === userMsg.id ? enrichedMessage : m.content,
+      }))
 
-    const prevMessagesForByok = [...baseMessages, userMsg].map((m) => ({
-      role: m.role,
-      content: m.id === userMsg.id ? enrichedMessage : m.content,
-    }))
+      const initialNextMessages = [...baseMessages, userMsg, asstMsg]
+      messagesRef.current = initialNextMessages
+      setInput('')
+      setSubTab('chat')
+      setMessages(initialNextMessages)
+      // Persist user prompt immediately so it is never lost even if app closes mid-stream
+      const afterSendArchive = saveConversationMessages(sessionId, [...baseMessages, userMsg])
+      setSessions(afterSendArchive.sessions)
+      setStreaming(true)
 
-    const initialNextMessages = [...baseMessages, userMsg, asstMsg]
-    messagesRef.current = initialNextMessages
-    setInput('')
-    setSubTab('chat')
-    setMessages(initialNextMessages)
-    // Persist user prompt immediately so it is never lost even if app closes mid-stream
-    const afterSendArchive = saveConversationMessages(sessionId, [...baseMessages, userMsg])
-    setSessions(afterSendArchive.sessions)
-    setStreaming(true)
-
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    let finalModelUsed: string | undefined = useByokDirect ? byok.model : undefined
-
-    const upsertTrace = (evt: AgentTraceEvent) => {
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== asstId) return m
-          const idx = m.trace.findIndex((t) => t.id === evt.id)
-          const trace =
-            idx >= 0
-              ? m.trace.map((t, i) => (i === idx ? { ...t, ...evt } : t))
-              : [...m.trace, evt]
-          return { ...m, trace }
-        }),
-      )
-    }
-
-    const callbacks = {
-      onRoute: (d: {
-        modelId: string
-        modelName: string
-        provider: string
-        reason: string
-        taskType: string
-      }) =>
-        upsertTrace({
-          id: 'route',
-          kind: 'route',
-          title: `${d.modelName}`,
-          detail: `${d.provider} · ${d.reason}`,
-          status: 'done',
-        }),
-      onStep: (d: { id: string; title: string; status: 'running' | 'done'; detail?: string }) =>
-        upsertTrace({
-          id: d.id,
-          kind: 'step',
-          title: d.title,
-          detail: d.detail,
-          status: d.status,
-        }),
-      onToolCall: (d: { id: string; name: string; args: Record<string, unknown> }) =>
-        upsertTrace({
-          id: `tool-${d.id}`,
-          kind: 'tool_call',
-          title: d.name === 'search_knowledge_base' ? '检索资料中' : '处理中',
-          status: 'running',
-        }),
-      onToolResult: (d: { id: string; name: string; summary: string; ok: boolean }) =>
-        upsertTrace({
-          id: `tool-${d.id}`,
-          kind: 'tool_result',
-          title: `${d.name}`,
-          detail: d.summary,
-          status: d.ok ? 'done' : 'error',
-        }),
-      onToken: (d: { text: string }) =>
+      const upsertTrace = (evt: AgentTraceEvent) => {
         setMessages((prev) =>
-          prev.map((m) => (m.id === asstId ? { ...m, content: m.content + d.text } : m)),
-        ),
-      onDone: (d: { messageId: string; fullText: string; modelUsed: string }) => {
-        if (d.modelUsed) finalModelUsed = d.modelUsed
-        setMessages((prev) => {
-          const next = prev.map((m) =>
-            m.id === asstId
-              ? {
-                  ...m,
-                  id: d.messageId || m.id,
-                  content: d.fullText || m.content,
-                  modelUsed: d.modelUsed,
-                }
-              : m,
-          )
-          messagesRef.current = next
-          if (sessionId) {
-            const archived = saveConversationMessages(sessionId, next, d.modelUsed)
-            setSessions(archived.sessions)
-          }
-          return next
-        })
-      },
-      onError: (msg: string) =>
-        setMessages((prev) => {
-          const next = prev.map((m) =>
-            m.id === asstId ? { ...m, content: m.content || `请求出错：${msg}` } : m,
-          )
-          messagesRef.current = next
-          return next
-        }),
-    }
+          prev.map((m) => {
+            if (m.id !== asstId) return m
+            const idx = m.trace.findIndex((t) => t.id === evt.id)
+            const trace =
+              idx >= 0
+                ? m.trace.map((t, i) => (i === idx ? { ...t, ...evt } : t))
+                : [...m.trace, evt]
+            return { ...m, trace }
+          }),
+        )
+      }
 
-    try {
+      const callbacks = {
+        onRoute: (d: {
+          modelId: string
+          modelName: string
+          provider: string
+          reason: string
+          taskType: string
+        }) =>
+          upsertTrace({
+            id: 'route',
+            kind: 'route',
+            title: `${d.modelName}`,
+            detail: `${d.provider} · ${d.reason}`,
+            status: 'done',
+          }),
+        onStep: (d: { id: string; title: string; status: 'running' | 'done'; detail?: string }) =>
+          upsertTrace({
+            id: d.id,
+            kind: 'step',
+            title: d.title,
+            detail: d.detail,
+            status: d.status,
+          }),
+        onToolCall: (d: { id: string; name: string; args: Record<string, unknown> }) =>
+          upsertTrace({
+            id: `tool-${d.id}`,
+            kind: 'tool_call',
+            title: d.name === 'search_knowledge_base' ? '检索资料中' : '处理中',
+            status: 'running',
+          }),
+        onToolResult: (d: { id: string; name: string; summary: string; ok: boolean }) =>
+          upsertTrace({
+            id: `tool-${d.id}`,
+            kind: 'tool_result',
+            title: `${d.name}`,
+            detail: d.summary,
+            status: d.ok ? 'done' : 'error',
+          }),
+        onToken: (d: { text: string }) =>
+          setMessages((prev) =>
+            prev.map((m) => (m.id === asstId ? { ...m, content: m.content + d.text } : m)),
+          ),
+        onDone: (d: { messageId: string; fullText: string; modelUsed: string }) => {
+          if (d.modelUsed) finalModelUsed = d.modelUsed
+          setMessages((prev) => {
+            const next = prev.map((m) =>
+              m.id === asstId
+                ? {
+                    ...m,
+                    id: d.messageId || m.id,
+                    content: d.fullText || m.content,
+                    modelUsed: d.modelUsed,
+                  }
+                : m,
+            )
+            messagesRef.current = next
+            if (sessionId) {
+              const archived = saveConversationMessages(sessionId, next, d.modelUsed)
+              setSessions(archived.sessions)
+            }
+            return next
+          })
+        },
+        onError: (msg: string) =>
+          setMessages((prev) => {
+            const next = prev.map((m) =>
+              m.id === asstId ? { ...m, content: m.content || `请求出错：${msg}` } : m,
+            )
+            messagesRef.current = next
+            return next
+          }),
+      }
+
       if (ragResult.hits.length > 0) {
         upsertTrace({
           id: 'local-course-rag',
@@ -632,57 +513,30 @@ export function StudentAgentDock({
           status: 'done',
         })
       }
-      if (useByokDirect) {
-        await streamByokCloudChat(
-          byok,
-          prevMessagesForByok,
-          fullAdaptiveCtx,
-          callbacks,
-          ctrl.signal,
-        )
-      } else {
-        // Inject compact adaptive + RAG context quietly for local backend too
-        const backendRagHint = ragResult.hits.length
-          ? `\n[课程出处] ${ragResult.hits.map((h) => `${h.chunk.citationLabel}: ${h.chunk.text.slice(0, 140)}`).join(' | ').slice(0, 600)}`
-          : ''
-        const backendMsg = adaptiveCtx || backendRagHint
-          ? `${enrichedMessage}\n\n[学习画像参考] ${adaptiveCtx.replace(/\n+/g, ' | ').slice(0, 500)}${backendRagHint}`
-          : enrichedMessage
-        await streamQuickStartAgent(
-          baseUrl,
-          {
-            sessionId,
-            message: backendMsg,
-            mode: 'explain',
-            modelOverride: runTarget === 'local' ? 'student-tuned' : 'auto',
-            subject: safeSubject,
-            docIds: [],
-          },
-          callbacks,
-          ctrl.signal,
-        )
-        void refreshBackend()
-      }
-    } catch (err) {
-      if ((err as Error).name !== 'AbortError') {
-        setMessages((prev) => {
-          const next = prev.map((m) =>
-            m.id === asstId
-              ? {
-                  ...m,
-                  content:
-                    m.content ||
-                    `${err instanceof Error ? err.message : '请求失败，请检查「设置」中的模型配置'}`,
-                }
-              : m,
-          )
-          messagesRef.current = next
-          return next
-        })
+
+      try {
+        await streamByokCloudChat(byok, prevMessagesForApi, fullAdaptiveCtx, callbacks, ctrl.signal)
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setMessages((prev) => {
+            const next = prev.map((m) =>
+              m.id === asstId
+                ? {
+                    ...m,
+                    content:
+                      m.content ||
+                      `${err instanceof Error ? err.message : '请求失败，请检查「设置」中的模型配置'}`,
+                  }
+                : m,
+            )
+            messagesRef.current = next
+            return next
+          })
+        }
       }
     } finally {
       // Guarantee completed, partial (stopped), or error turns are archived locally
-      if (sessionId) {
+      if (sessionId && messagesRef.current.length > 0) {
         const cleanMsgs = messagesRef.current.filter(
           (m) => m.role === 'user' || m.content.trim().length > 0,
         )
@@ -743,15 +597,7 @@ export function StudentAgentDock({
       : []
 
   const handleExportSession = async (s: ArchivedConversation) => {
-    let msgs = loadChatArchive().messagesBySession[s.id] ?? []
-    if (msgs.length === 0 && !s.id.startsWith('byok-')) {
-      try {
-        const res = await agentApi.getMessages(baseUrl, s.id)
-        msgs = res.messages
-      } catch {
-        // Fallback to empty
-      }
-    }
+    const msgs = loadChatArchive().messagesBySession[s.id] ?? []
     if (msgs.length === 0) {
       onNotify?.('该对话暂无可导出的消息', 'info')
       return
@@ -799,13 +645,9 @@ export function StudentAgentDock({
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-              runTarget === 'local'
-                ? health?.ok
-                  ? 'bg-emerald-400'
-                  : 'bg-zinc-600'
-                : byok.apiKey || hasBackendCloudKey
-                  ? 'bg-blue-400'
-                  : 'bg-zinc-600'
+              byok.apiKey.trim() || /localhost|127\.0\.0\.1/i.test(byok.baseUrl)
+                ? 'bg-emerald-400'
+                : 'bg-zinc-600'
             }`}
           />
           <span
@@ -1158,41 +1000,9 @@ export function StudentAgentDock({
               />
 
               <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
-                {/* Clean 2-way Local / Cloud switch */}
-                <div className="inline-flex items-center rounded-lg bg-zinc-900 p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRunTarget('local')
-                      saveAgentRunTarget('local')
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                      runTarget === 'local'
-                        ? 'bg-zinc-700 text-zinc-100 font-medium'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                    title="本地服务"
-                  >
-                    <Laptop className="h-3 w-3" />
-                    本地
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRunTarget('cloud')
-                      saveAgentRunTarget('cloud')
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                      runTarget === 'cloud'
-                        ? 'bg-blue-600/80 text-white font-medium'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                    title="云端 API"
-                  >
-                    <Cloud className="h-3 w-3" />
-                    云端
-                  </button>
-                </div>
+                <span className="truncate font-mono text-[10.5px] text-zinc-500">
+                  {byok.model}
+                </span>
 
                 {streaming ? (
                   <button
@@ -1452,13 +1262,11 @@ export function StudentAgentDock({
                               </div>
                             )}
                             <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-zinc-500 truncate">
-                              <span className="truncate max-w-[96px]">{s.subject}</span>
-                              <span>·</span>
-                              <span>{s.source === 'cloud' ? '云端' : '本地'}</span>
+                              <span className="truncate max-w-[110px]">{s.subject}</span>
                               {sanitizeDisplayModel(s.modelUsed) && (
                                 <>
                                   <span>·</span>
-                                  <span className="truncate font-mono max-w-[110px]">
+                                  <span className="truncate font-mono max-w-[120px]">
                                     {sanitizeDisplayModel(s.modelUsed)}
                                   </span>
                                 </>
@@ -1547,10 +1355,7 @@ export function StudentAgentDock({
                               </button>
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  if (!s.id.startsWith('byok-')) {
-                                    await agentApi.deleteSession(baseUrl, s.id).catch(() => undefined)
-                                  }
+                                onClick={() => {
                                   const updated = deleteArchivedConversation(s.id)
                                   setSessions(updated.sessions)
                                   if (activeSessionId === s.id) {
@@ -1576,12 +1381,12 @@ export function StudentAgentDock({
         </div>
       )}
 
-      {/* TAB 4: Settings (Single Cloud API + Single Local Service) */}
+      {/* TAB 4: Settings (Single Model API Config) */}
       {subTab === 'settings' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-200">云端 API</span>
+              <span className="text-xs font-medium text-zinc-200">模型 API</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1601,35 +1406,6 @@ export function StudentAgentDock({
               apiKey={byok.apiKey}
               onChange={(patch) => setByok((p) => ({ ...p, ...patch }))}
             />
-          </div>
-
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-200">本地服务</span>
-              <span className="text-[11px] text-zinc-500">
-                {health?.ok ? '已连接' : '未连接'}
-              </span>
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                value={baseUrlInput}
-                onChange={(e) => setBaseUrlInput(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-300 outline-none focus:border-zinc-600"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  abortRef.current?.abort()
-                  const saved = saveAgentBaseUrl(baseUrlInput)
-                  setBaseUrlInput(saved)
-                  setBaseUrl(saved)
-                  void refreshBackend(saved)
-                }}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
-              >
-                <RefreshCw className="h-3 w-3" /> 连接
-              </button>
-            </div>
           </div>
         </div>
       )}

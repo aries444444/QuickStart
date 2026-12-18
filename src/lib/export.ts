@@ -20,6 +20,19 @@ interface DesktopBridge {
     html: string
     landscape?: boolean
   }) => Promise<{ ok: boolean; pdfBase64?: string; engine?: string; error?: string }>
+  ragStatus?: () => Promise<{ available: boolean; loaded: boolean; cachedVectors: number }>
+  ragSearch?: (payload: {
+    query: string
+    chunks: Array<{ id: string; text: string }>
+    topK?: number
+  }) => Promise<{
+    ok: boolean
+    available: boolean
+    results: Array<{ id: string; score: number }>
+    cachedCount?: number
+    embeddedCount?: number
+    elapsedMs?: number
+  }>
 }
 
 interface FsDirectoryHandleLike {

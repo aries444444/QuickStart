@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('quickstartDesktop', {
   saveFile: (payload) => ipcRenderer.invoke('quickstart:save-file', payload),
   convertOfficeToPdf: (payload) => ipcRenderer.invoke('quickstart:convert-office-to-pdf', payload),
   renderHtmlToPdf: (payload) => ipcRenderer.invoke('quickstart:render-html-to-pdf', payload),
+  ragStatus: () => ipcRenderer.invoke('quickstart:rag-status'),
+  ragSearch: (payload) => ipcRenderer.invoke('quickstart:rag-search', payload),
 })

@@ -32,3 +32,6 @@ public/pdfs/
 
 # Local student-agent backend, trained LoRA weights & personal course DBs (kept local only)
 student-agent/
+
+# Local ONNX RAG model binaries (large local weights, excluded from git)
+models/

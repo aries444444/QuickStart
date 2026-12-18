@@ -8,6 +8,7 @@
  *   4. Page/Source Diversity Deduplication (MMR-lite) + Grounded Citation Formatting
  */
 
+import { getDesktopBridge } from './export'
 import type { CourseNote, DocumentAnnotation, DocumentItem, GlossaryEntry } from '../types'
 
 export interface RagChunk {
@@ -35,6 +36,7 @@ export interface CourseRagResult {
   totalChunksSearched: number
   totalSourcesIndexed: number
   elapsedMs: number
+  mode?: 'hybrid' | 'bm25'
 }
 
 const STOPWORDS = new Set([
@@ -529,6 +531,143 @@ export function retrieveCourseContext(params: {
     totalChunksSearched: N,
     totalSourcesIndexed: sourceCount,
     elapsedMs: Math.max(1, Math.round(performance.now() - t0)),
+    mode: 'bm25',
+  }
+}
+
+/**
+ * Hybrid Course RAG (Sparse BM25 + Embedded ONNX Dense Semantic Retrieval fused via RRF k=60).
+ * Runs seamlessly inside Electron with zero Ollama/Python; falls back to BM25 on web.
+ */
+export async function retrieveCourseContextHybrid(params: {
+  query: string
+  folderId: string
+  documents: DocumentItem[]
+  notes: CourseNote[]
+  annotationsMap: Record<string, DocumentAnnotation[]>
+  glossary?: GlossaryEntry[]
+  activeDocId?: string | null
+  topK?: number
+}): Promise<CourseRagResult> {
+  const t0 = performance.now()
+  const { query, folderId, documents, notes, annotationsMap, glossary, activeDocId, topK = 4 } =
+    params
+
+  // Always run fast BM25 retrieval first (Top-20 pool for RRF fusion)
+  const bm25Pool = retrieveCourseContext({
+    query,
+    folderId,
+    documents,
+    notes,
+    annotationsMap,
+    glossary,
+    activeDocId,
+    topK: 20,
+  })
+
+  const bridge = getDesktopBridge()
+  if (!bridge?.ragSearch || !folderId || !query.trim()) {
+    return { ...bm25Pool, hits: bm25Pool.hits.slice(0, topK), mode: 'bm25' }
+  }
+
+  const { chunks, sourceCount } = buildCourseChunks({
+    folderId,
+    documents,
+    notes,
+    annotationsMap,
+  })
+  if (chunks.length === 0) {
+    return {
+      hits: [],
+      totalChunksSearched: 0,
+      totalSourcesIndexed: 0,
+      elapsedMs: Math.max(1, Math.round(performance.now() - t0)),
+      mode: 'bm25',
+    }
+  }
+
+  try {
+    // Cap chunks sent over IPC to top 400 (prioritizing active doc & recent notes) for instant latency
+    const prioritized = [...chunks]
+      .sort((a, b) => {
+        const aActive = activeDocId && a.docId === activeDocId ? 1 : 0
+        const bActive = activeDocId && b.docId === activeDocId ? 1 : 0
+        return bActive - aActive
+      })
+      .slice(0, 400)
+
+    const denseRes = await bridge.ragSearch({
+      query,
+      chunks: prioritized.map((c) => ({ id: c.id, text: `${c.title}\n${c.text}` })),
+      topK: 20,
+    })
+
+    if (!denseRes?.ok || !denseRes.available || !denseRes.results?.length) {
+      return { ...bm25Pool, hits: bm25Pool.hits.slice(0, topK), mode: 'bm25' }
+    }
+
+    // Reciprocal Rank Fusion (RRF, k = 60)
+    const RRF_K = 60
+    const chunkById = new Map(chunks.map((c) => [c.id, c]))
+    const rrfScores = new Map<string, number>()
+    const matchedTermsById = new Map<string, string[]>()
+
+    bm25Pool.hits.forEach((h, rank) => {
+      const id = h.chunk.id
+      rrfScores.set(id, (rrfScores.get(id) ?? 0) + 1 / (RRF_K + rank + 1))
+      matchedTermsById.set(id, h.matchedTerms)
+    })
+
+    const topDenseScore = denseRes.results[0]?.score ?? 0
+    const minDenseFloor = Math.max(0.28, topDenseScore * 0.65)
+    denseRes.results.forEach((d, rank) => {
+      // Calibrated floor for fine-tuned InfoNCE E5 cosine distribution (median positive ~0.43)
+      if (d.score < minDenseFloor) return
+      rrfScores.set(d.id, (rrfScores.get(d.id) ?? 0) + 1.15 / (RRF_K + rank + 1))
+    })
+
+    const fused: RagHit[] = []
+    for (const [id, score] of rrfScores.entries()) {
+      const chunk = chunkById.get(id)
+      if (!chunk) continue
+      const boost =
+        (chunk.sourceKind === 'annotation' ? 1.1 : 1.0) *
+        (activeDocId && chunk.docId === activeDocId ? 1.08 : 1.0)
+      fused.push({
+        chunk,
+        score: score * boost,
+        matchedTerms: matchedTermsById.get(id) ?? [],
+      })
+    }
+    fused.sort((a, b) => b.score - a.score)
+
+    // Diversity Rerank (max 1 per exact page, max 2 per document/note)
+    const selected: RagHit[] = []
+    const seenPageKey = new Set<string>()
+    const docCounts = new Map<string, number>()
+    for (const hit of fused) {
+      if (selected.length >= topK) break
+      const sourceKey = hit.chunk.docId || hit.chunk.title
+      const pageKey =
+        hit.chunk.docId && hit.chunk.pageNumber
+          ? `${hit.chunk.docId}:${hit.chunk.pageNumber}`
+          : hit.chunk.id
+      if (seenPageKey.has(pageKey)) continue
+      if ((docCounts.get(sourceKey) ?? 0) >= 2) continue
+      seenPageKey.add(pageKey)
+      docCounts.set(sourceKey, (docCounts.get(sourceKey) ?? 0) + 1)
+      selected.push(hit)
+    }
+
+    return {
+      hits: selected,
+      totalChunksSearched: chunks.length,
+      totalSourcesIndexed: sourceCount,
+      elapsedMs: Math.max(1, Math.round(performance.now() - t0)),
+      mode: 'hybrid',
+    }
+  } catch {
+    return { ...bm25Pool, hits: bm25Pool.hits.slice(0, topK), mode: 'bm25' }
   }
 }
 

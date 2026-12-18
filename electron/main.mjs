@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { LocalOnnxRagService } from './ragService.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -49,12 +50,42 @@ const MIME_TYPES = {
 let staticServer = null
 let mainWindow = null
 let configuredDownloadDir = ''
+let ragService = null
+
+function getRagService() {
+  if (!ragService) {
+    ragService = new LocalOnnxRagService({
+      userDataDir: app.getPath('userData'),
+      appDir: path.resolve(__dirname, '..'),
+      resourcesPath: process.resourcesPath,
+      log,
+    })
+  }
+  return ragService
+}
 
 function sanitizeFileName(name) {
   return String(name || 'export.txt').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('quickstart:rag-status', async () => {
+    try {
+      return getRagService().getStatus()
+    } catch {
+      return { available: false, loaded: false, cachedVectors: 0 }
+    }
+  })
+
+  ipcMain.handle('quickstart:rag-search', async (_, payload) => {
+    try {
+      return await getRagService().search(payload)
+    } catch (err) {
+      log(`rag-search failed: ${err?.message || err}`)
+      return { ok: false, available: false, results: [], error: err?.message || String(err) }
+    }
+  })
+
   ipcMain.handle('quickstart:select-download-dir', async (_, currentDir) => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined, {
       title: '选择默认下载与导出文件夹',
@@ -444,6 +475,9 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('window-all-closed', () => {
+    if (ragService) {
+      void ragService.unload()
+    }
     if (staticServer) {
       staticServer.close()
       staticServer = null

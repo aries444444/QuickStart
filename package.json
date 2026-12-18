@@ -21,7 +21,9 @@
     "productName": "QuickStart",
     "asar": true,
     "asarUnpack": [
-      "build/icon.png"
+      "build/icon.png",
+      "node_modules/onnxruntime-node/**/*",
+      "node_modules/onnxruntime-common/**/*"
     ],
     "compression": "normal",
     "npmRebuild": false,
@@ -39,7 +41,11 @@
       "electron/**/*",
       "build/icon.png",
       "package.json",
-      "!node_modules/**/*"
+      "!node_modules/**/*",
+      "node_modules/onnxruntime-node/package.json",
+      "node_modules/onnxruntime-node/dist/**/*",
+      "node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}/**/*",
+      "node_modules/onnxruntime-common/**/*"
     ],
     "win": {
       "icon": "build/icon.png",
@@ -110,6 +116,7 @@
     "lucide-react": "^1.91.0",
     "marked": "^18.4.1",
     "mathlive": "^0.111.4",
+    "onnxruntime-node": "^1.31.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
