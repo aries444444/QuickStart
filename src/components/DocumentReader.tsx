@@ -34,10 +34,13 @@ import { saveExportFile } from '../lib/export'
 import { runTesseractOcr } from '../lib/ocr'
 import {
   detectPreferredSpeechLang,
+  loadPreferredEnglishAccent,
   playAcademicSpeech,
   prepareTextForSpeech,
+  savePreferredEnglishAccent,
   stopActiveSpeech,
-  type SpeechLang,
+  type EnglishAccent,
+  type SpeechAccent,
 } from '../lib/speech'
 import {
   loadPdfFromFile,
@@ -311,25 +314,30 @@ export function DocumentReader({
   const [quickTransDraft, setQuickTransDraft] = useState('')
   const [dragBox, setDragBox] = useState<DragBox | null>(null)
 
-  // Math-aware read-aloud state inside translation popover
+  // Minimal read-aloud state inside translation popover
   const [speechState, setSpeechState] = useState<'idle' | 'loading' | 'playing'>('idle')
   const [speechTarget, setSpeechTarget] = useState<'original' | 'translated' | null>(null)
-  const [speechProvider, setSpeechProvider] = useState<'neural' | 'offline' | null>(null)
-  const [speechLang, setSpeechLang] = useState<SpeechLang>('en')
-  const [speechRate, setSpeechRate] = useState<0.85 | 1.0>(1.0)
+  const [englishAccent, setEnglishAccent] = useState<EnglishAccent>(() =>
+    loadPreferredEnglishAccent(),
+  )
   const lastSpokenSourceRef = useRef<string>('')
+
+  const originalIsChinese = useMemo(() => {
+    const raw = translatePopover?.originalText?.trim() || ''
+    return raw ? detectPreferredSpeechLang(raw) === 'zh' : false
+  }, [translatePopover?.originalText])
 
   const preparedOriginalSpeech = useMemo(() => {
     const raw = translatePopover?.originalText?.trim() || ''
     if (!raw) return null
-    return prepareTextForSpeech(raw, speechLang)
-  }, [translatePopover?.originalText, speechLang])
+    const accent: SpeechAccent = originalIsChinese ? 'zh' : englishAccent
+    return prepareTextForSpeech(raw, accent)
+  }, [translatePopover?.originalText, originalIsChinese, englishAccent])
 
   const stopSpeechClean = useCallback(() => {
     stopActiveSpeech()
     setSpeechState('idle')
     setSpeechTarget(null)
-    setSpeechProvider(null)
   }, [])
 
   // Stop speech cleanly whenever popover closes, selection changes, or reader unmounts
@@ -339,7 +347,6 @@ export function DocumentReader({
       stopActiveSpeech()
       setSpeechState('idle')
       setSpeechTarget(null)
-      setSpeechProvider(null)
       lastSpokenSourceRef.current = ''
       return
     }
@@ -348,8 +355,6 @@ export function DocumentReader({
       stopActiveSpeech()
       setSpeechState('idle')
       setSpeechTarget(null)
-      setSpeechProvider(null)
-      setSpeechLang(detectPreferredSpeechLang(raw))
     }
   }, [translatePopover?.originalText])
 
@@ -360,15 +365,18 @@ export function DocumentReader({
   }, [])
 
   const handleToggleSpeech = useCallback(
-    (target: 'original' | 'translated', overrideLang?: SpeechLang, overrideRate?: 0.85 | 1.0) => {
+    (target: 'original' | 'translated', overrideAccent?: SpeechAccent) => {
       if (!translatePopover) return
       const isSameActive =
         speechTarget === target &&
         (speechState === 'loading' || speechState === 'playing') &&
-        overrideLang === undefined &&
-        overrideRate === undefined
+        overrideAccent === undefined
       if (isSameActive) {
         stopSpeechClean()
+        return
+      }
+
+      if (target === 'translated' && (translatePopover.loading || !translatePopover.translatedText.trim())) {
         return
       }
 
@@ -376,21 +384,24 @@ export function DocumentReader({
         target === 'original' ? translatePopover.originalText : translatePopover.translatedText
       if (!text.trim()) return
 
-      const useLang =
-        overrideLang ?? (target === 'original' ? speechLang : detectPreferredSpeechLang(text))
-      const useRate = overrideRate ?? speechRate
+      const useAccent: SpeechAccent =
+        overrideAccent ??
+        (target === 'original'
+          ? originalIsChinese
+            ? 'zh'
+            : englishAccent
+          : detectPreferredSpeechLang(text) === 'zh'
+            ? 'zh'
+            : englishAccent)
       setSpeechTarget(target)
 
       void playAcademicSpeech({
         rawText: text,
-        lang: useLang,
-        rate: useRate,
-        onStateChange: (nextState, provider) => {
+        accent: useAccent,
+        onStateChange: (nextState) => {
           setSpeechState(nextState)
-          if (provider) setSpeechProvider(provider)
           if (nextState === 'idle') {
             setSpeechTarget(null)
-            setSpeechProvider(null)
           }
         },
         onError: (msg) => {
@@ -398,7 +409,15 @@ export function DocumentReader({
         },
       })
     },
-    [translatePopover, speechTarget, speechState, speechLang, speechRate, stopSpeechClean, onNotify],
+    [
+      translatePopover,
+      speechTarget,
+      speechState,
+      originalIsChinese,
+      englishAccent,
+      stopSpeechClean,
+      onNotify,
+    ],
   )
 
   const translateReqRef = useRef(0)
@@ -1287,33 +1306,6 @@ export function DocumentReader({
         </div>
       </div>
 
-      {/* Minimal Active Tool Indicator */}
-      {tool !== 'browse' && (
-        <div
-          className={`flex items-center justify-between px-4 py-1 text-[11px] ${
-            tool === 'translate'
-              ? 'border-b border-sky-500/20 bg-sky-950/35 text-sky-200'
-              : 'border-b border-amber-500/20 bg-amber-950/30 text-amber-200'
-          }`}
-        >
-          <span>
-            {tool === 'translate'
-              ? useAreaDragMode
-                ? '翻译模式 · 框选区域'
-                : '翻译模式 · 划词选字'
-              : useAreaDragMode
-                ? '注释模式 · 框选高亮'
-                : '注释模式 · 划词高亮'}
-          </span>
-          <button
-            onClick={() => setTool('browse')}
-            className="rounded px-2 py-0.5 opacity-80 hover:bg-white/10 hover:opacity-100"
-          >
-            退出 (Esc)
-          </button>
-        </div>
-      )}
-
       {/* Main Reader Surface + Collapsible Annotations Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Document Canvas / Text Area */}
@@ -1728,144 +1720,55 @@ export function DocumentReader({
           </div>
 
           {translatePopover.originalText && (
-            <div className="mt-2.5 rounded-lg bg-slate-900/80 px-2.5 py-2">
-              <div className="max-h-16 overflow-y-auto text-[11px] leading-relaxed text-slate-300">
+            <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-slate-900/80 px-2.5 py-1.5">
+              <div className="max-h-16 min-w-0 flex-1 overflow-y-auto text-[11px] leading-relaxed text-slate-400">
                 {translatePopover.originalText}
               </div>
-
-              {/* Clean Read-Aloud & Math Pronunciation Controls */}
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-800/80 pt-1.5 text-[10.5px]">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSpeech('original')}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
-                      speechTarget === 'original' && speechState !== 'idle'
-                        ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                        : 'border-slate-700/90 bg-slate-950/80 text-slate-200 hover:border-sky-500/40 hover:text-sky-200'
-                    }`}
-                    title="朗读所选原文（自动识别数学符号与希腊字母读法）"
-                  >
-                    {speechTarget === 'original' && speechState === 'loading' ? (
-                      <>
-                        <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
-                        <span>加载中...</span>
-                      </>
-                    ) : speechTarget === 'original' && speechState === 'playing' ? (
-                      <>
-                        <Square className="h-2.5 w-2.5 fill-current text-sky-300" />
-                        <span>停止朗读</span>
-                      </>
-                    ) : (
-                      <>
-                        <Volume2 className="h-3 w-3 text-sky-400" />
-                        <span>朗读原文</span>
-                      </>
-                    )}
-                  </button>
-
-                  {/* EN / 中文 pronunciation switch (essential for self-studying math symbols) */}
-                  <div className="inline-flex rounded-md border border-slate-800 bg-slate-950/90 p-0.5 text-[10px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSpeechLang('en')
-                        if (speechTarget === 'original' && speechState !== 'idle') {
-                          handleToggleSpeech('original', 'en')
-                        }
-                      }}
-                      className={`rounded px-1.5 py-0.5 transition ${
-                        speechLang === 'en'
-                          ? 'bg-sky-500/25 text-sky-200 font-medium'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                      title="英文学术读法（如 for all, lambda, partial f with respect to x）"
-                    >
-                      EN
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSpeechLang('zh')
-                        if (speechTarget === 'original' && speechState !== 'idle') {
-                          handleToggleSpeech('original', 'zh')
-                        }
-                      }}
-                      className={`rounded px-1.5 py-0.5 transition ${
-                        speechLang === 'zh'
-                          ? 'bg-sky-500/25 text-sky-200 font-medium'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                      title="中文数学读法（如 对任意、拉姆达、偏导）"
-                    >
-                      中
-                    </button>
-                  </div>
-
-                  {/* Slow / Normal speed toggle for follow-along pronunciation */}
+              <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                {!originalIsChinese && (
                   <button
                     type="button"
                     onClick={() => {
-                      const nextRate = speechRate === 1.0 ? 0.85 : 1.0
-                      setSpeechRate(nextRate)
+                      const next: EnglishAccent = englishAccent === 'en-us' ? 'en-gb' : 'en-us'
+                      setEnglishAccent(next)
+                      savePreferredEnglishAccent(next)
                       if (speechTarget === 'original' && speechState !== 'idle') {
-                        handleToggleSpeech('original', speechLang, nextRate)
+                        handleToggleSpeech('original', next)
                       }
                     }}
-                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition ${
-                      speechRate === 0.85
-                        ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                        : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
-                    }`}
-                    title="切换慢速跟读 (0.85x) / 常速 (1.0x)"
+                    className="rounded px-1 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-slate-800 hover:text-sky-300 transition"
+                    title={
+                      englishAccent === 'en-gb'
+                        ? '当前：英音 (UK)，点击切换美音'
+                        : '当前：美音 (US)，点击切换英音'
+                    }
                   >
-                    {speechRate === 0.85 ? '0.85× 慢' : '1.0×'}
+                    {englishAccent === 'en-gb' ? '英' : '美'}
                   </button>
-                </div>
-
-                {speechTarget === 'original' && speechState === 'playing' && speechProvider && (
-                  <span className="text-[10px] text-emerald-400/90">
-                    {speechProvider === 'neural' ? '神经语音' : '离线语音'}
-                  </span>
                 )}
-              </div>
-
-              {/* Automatic Math / Greek Symbol Pronunciation Guide */}
-              {preparedOriginalSpeech?.hasMath && (
-                <div className="mt-2 rounded-md border border-indigo-400/20 bg-indigo-950/30 px-2 py-1.5 space-y-1">
-                  <div className="flex items-center justify-between text-[10px] text-indigo-300/90">
-                    <span className="font-medium">
-                      公式口语读法（{speechLang === 'en' ? '英文学术交流' : '中文读法'}）
-                    </span>
-                  </div>
-                  <p className="text-[11px] leading-snug text-indigo-100/90">
-                    “{preparedOriginalSpeech.displayText}”
-                  </p>
-                  {preparedOriginalSpeech.symbolNotes.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {preparedOriginalSpeech.symbolNotes.map((n) => (
-                        <span
-                          key={n.symbol}
-                          className="rounded border border-indigo-400/20 bg-slate-950/70 px-1.5 py-0.5 text-[10px] text-slate-200"
-                        >
-                          <strong className="text-indigo-300">{n.symbol}</strong>{' '}
-                          {speechLang === 'en' ? (
-                            <>
-                              {n.en}
-                              {n.ipa ? <span className="text-slate-400"> {n.ipa}</span> : null}
-                            </>
-                          ) : (
-                            <>
-                              {n.zh}
-                              <span className="text-slate-400"> ({n.en})</span>
-                            </>
-                          )}
-                        </span>
-                      ))}
-                    </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleSpeech('original')}
+                  className={`rounded-md p-1 transition ${
+                    speechTarget === 'original' && speechState !== 'idle'
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-sky-300'
+                  }`}
+                  title={
+                    preparedOriginalSpeech?.hasMath
+                      ? `朗读原文（${preparedOriginalSpeech.displayText}）`
+                      : '朗读原文'
+                  }
+                >
+                  {speechTarget === 'original' && speechState === 'loading' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+                  ) : speechTarget === 'original' && speechState === 'playing' ? (
+                    <Square className="h-3 w-3 fill-current text-sky-300" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" />
                   )}
-                </div>
-              )}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1880,8 +1783,28 @@ export function DocumentReader({
                 {translatePopover.error}
               </p>
             ) : (
-              <div className="max-h-44 overflow-y-auto text-sm leading-relaxed text-white">
-                {translatePopover.translatedText}
+              <div className="flex items-start gap-2">
+                <div className="max-h-44 min-w-0 flex-1 overflow-y-auto text-sm leading-relaxed text-white">
+                  {translatePopover.translatedText}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleSpeech('translated')}
+                  className={`mt-0.5 shrink-0 rounded-md p-1 transition ${
+                    speechTarget === 'translated' && speechState !== 'idle'
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : 'text-slate-500 hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                  title="朗读完整中文译文"
+                >
+                  {speechTarget === 'translated' && speechState === 'loading' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+                  ) : speechTarget === 'translated' && speechState === 'playing' ? (
+                    <Square className="h-3 w-3 fill-current text-sky-300" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
               </div>
             )}
           </div>
@@ -1950,25 +1873,6 @@ export function DocumentReader({
           {!translatePopover.loading && !translatePopover.error && translatePopover.translatedText && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5 text-[11px]">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleToggleSpeech('translated')}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 transition ${
-                    speechTarget === 'translated' && speechState !== 'idle'
-                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-200 hover:text-white'
-                  }`}
-                  title="朗读译文"
-                >
-                  {speechTarget === 'translated' && speechState === 'loading' ? (
-                    <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
-                  ) : speechTarget === 'translated' && speechState === 'playing' ? (
-                    <Square className="h-2.5 w-2.5 fill-current text-sky-300" />
-                  ) : (
-                    <Volume2 className="h-3 w-3" />
-                  )}
-                  <span>读译文</span>
-                </button>
                 <button
                   onClick={async () => {
                     await navigator.clipboard.writeText(translatePopover.translatedText)

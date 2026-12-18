@@ -10,12 +10,34 @@
 import { loadAgentBaseUrl } from '../api/agentClient'
 
 export type SpeechLang = 'en' | 'zh'
+export type EnglishAccent = 'en-us' | 'en-gb'
+export type SpeechAccent = EnglishAccent | 'zh'
+
+const ACCENT_STORAGE_KEY = 'qs_speech_en_accent'
+
+export function loadPreferredEnglishAccent(): EnglishAccent {
+  try {
+    const saved = localStorage.getItem(ACCENT_STORAGE_KEY)
+    return saved === 'en-gb' ? 'en-gb' : 'en-us'
+  } catch {
+    return 'en-us'
+  }
+}
+
+export function savePreferredEnglishAccent(accent: EnglishAccent): void {
+  try {
+    localStorage.setItem(ACCENT_STORAGE_KEY, accent)
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export interface SymbolPronunciationNote {
   symbol: string
   en: string
   zh: string
   ipa?: string
+  note?: string
 }
 
 export interface PreparedSpeech {
@@ -23,13 +45,132 @@ export interface PreparedSpeech {
   displayText: string
   /** TTS-optimized string (handles tricky Greek letters like xi/chi cleanly) */
   speakText: string
-  /** Whether mathematical / Greek symbols were detected & expanded */
+  /** Whether mathematical / Greek symbols or tricky academic terms were detected */
   hasMath: boolean
-  /** Compact symbol-by-symbol pronunciation cues for self-study */
+  /** Compact symbol-by-symbol & term pronunciation cues for self-study */
   symbolNotes: SymbolPronunciationNote[]
-  /** Resolved reading language */
+  /** Resolved reading language ('en' or 'zh') */
   lang: SpeechLang
+  /** Resolved voice accent ('en-us' | 'en-gb' | 'zh') */
+  accent: SpeechAccent
 }
+
+interface AcademicTermSpec {
+  pattern: RegExp
+  term: string
+  ipaUs: string
+  ipaUk: string
+  note: string
+}
+
+/** Frequently mispronounced math/STEM terms in self-study (especially German/French roots) */
+const ACADEMIC_TERM_CATALOG: AcademicTermSpec[] = [
+  {
+    pattern: /\beigenvalues?\b/i,
+    term: 'eigenvalue',
+    ipaUs: '/ˈaɪɡənˌvæljuː/',
+    ipaUk: '/ˈaɪɡənˌvæljuː/',
+    note: '德语词根 eigen 读 /ˈaɪɡən/',
+  },
+  {
+    pattern: /\beigenvectors?\b/i,
+    term: 'eigenvector',
+    ipaUs: '/ˈaɪɡənˌvektər/',
+    ipaUk: '/ˈaɪɡənˌvektə/',
+    note: '德语词根 eigen 读 /ˈaɪɡən/',
+  },
+  {
+    pattern: /\beigenspaces?\b/i,
+    term: 'eigenspace',
+    ipaUs: '/ˈaɪɡənˌspeɪs/',
+    ipaUk: '/ˈaɪɡənˌspeɪs/',
+    note: '德语词根 eigen 读 /ˈaɪɡən/',
+  },
+  {
+    pattern: /\bCauchy\b/i,
+    term: 'Cauchy',
+    ipaUs: '/koʊˈʃiː/',
+    ipaUk: '/kəʊˈʃiː/',
+    note: '法语人名，读作“柯西”',
+  },
+  {
+    pattern: /\bEuler\b/i,
+    term: 'Euler',
+    ipaUs: '/ˈɔɪlər/',
+    ipaUk: '/ˈɔɪlə/',
+    note: '德语人名，读作 OY-ler',
+  },
+  {
+    pattern: /\bFourier\b/i,
+    term: 'Fourier',
+    ipaUs: '/ˈfʊrieɪ/',
+    ipaUk: '/ˈfʊərɪeɪ/',
+    note: '法语人名，结尾 r 不发音',
+  },
+  {
+    pattern: /\bPoisson\b/i,
+    term: 'Poisson',
+    ipaUs: '/pwɑːˈsɒn/',
+    ipaUk: '/pwɑːˈsɒn/',
+    note: '法语人名，读作 pwah-SON',
+  },
+  {
+    pattern: /\bLagrange\b/i,
+    term: 'Lagrange',
+    ipaUs: '/ləˈɡrɑːndʒ/',
+    ipaUk: '/ləˈɡrɑːndʒ/',
+    note: '重音在第二音节',
+  },
+  {
+    pattern: /\bLaplace\b/i,
+    term: 'Laplace',
+    ipaUs: '/ləˈplɑːs/',
+    ipaUk: '/ləˈplɑːs/',
+    note: '重音在第二音节',
+  },
+  {
+    pattern: /\bGaussian\b/i,
+    term: 'Gaussian',
+    ipaUs: '/ˈɡaʊsiən/',
+    ipaUk: '/ˈɡaʊsiən/',
+    note: '首音节读 /ɡaʊ/',
+  },
+  {
+    pattern: /\bJacobian\b/i,
+    term: 'Jacobian',
+    ipaUs: '/dʒəˈkoʊbiən/',
+    ipaUk: '/dʒəˈkəʊbiən/',
+    note: '重音在第二音节',
+  },
+  {
+    pattern: /\bHessian\b/i,
+    term: 'Hessian',
+    ipaUs: '/ˈheʃən/',
+    ipaUk: '/ˈheʃən/',
+    note: '读作 HESH-ən',
+  },
+  {
+    pattern: /\bHermitian\b/i,
+    term: 'Hermitian',
+    ipaUs: '/hɜːrˈmɪʃən/',
+    ipaUk: '/hɜːˈmɪʃən/',
+    note: '读作 her-MISH-ən',
+  },
+  {
+    pattern: /\borthogonal\b/i,
+    term: 'orthogonal',
+    ipaUs: '/ɔːrˈθɑːɡənl/',
+    ipaUk: '/ɔːˈθɒɡənl/',
+    note: '重音在第二音节',
+  },
+  {
+    pattern: /\basymptotic\b/i,
+    term: 'asymptotic',
+    ipaUs: '/ˌæsɪmpˈtɑːtɪk/',
+    ipaUk: '/ˌæsɪmpˈtɒtɪk/',
+    note: '重音在第三音节',
+  },
+]
 
 interface SymbolSpec {
   symbol: string
@@ -371,12 +512,18 @@ function convertStructuredMath(input: string, lang: SpeechLang): string {
 /**
  * Prepare any selected text or math formula for academic spoken pronunciation.
  */
-export function prepareTextForSpeech(rawText: string, preferredLang?: SpeechLang): PreparedSpeech {
+export function prepareTextForSpeech(
+  rawText: string,
+  preferredAccent?: SpeechAccent,
+): PreparedSpeech {
   const trimmed = rawText.trim()
-  const lang: SpeechLang = preferredLang ?? detectPreferredSpeechLang(trimmed)
+  const detectedLang = detectPreferredSpeechLang(trimmed)
+  const accent: SpeechAccent =
+    preferredAccent ?? (detectedLang === 'zh' ? 'zh' : loadPreferredEnglishAccent())
+  const lang: SpeechLang = accent === 'zh' ? 'zh' : 'en'
   const hasMath = containsMathNotation(trimmed)
 
-  // Collect concise symbol notes for student visual reference
+  // Collect concise symbol & academic term pronunciation cues for student self-study
   const seen = new Set<string>()
   const symbolNotes: SymbolPronunciationNote[] = []
   for (const spec of SYMBOL_CATALOG) {
@@ -392,6 +539,20 @@ export function prepareTextForSpeech(rawText: string, preferredLang?: SpeechLang
         zh: spec.zh,
         ipa: spec.ipa,
       })
+    }
+  }
+
+  if (lang === 'en') {
+    for (const termSpec of ACADEMIC_TERM_CATALOG) {
+      if (termSpec.pattern.test(trimmed) && !seen.has(termSpec.term)) {
+        seen.add(termSpec.term)
+        symbolNotes.push({
+          symbol: termSpec.term,
+          en: accent === 'en-gb' ? termSpec.ipaUk : termSpec.ipaUs,
+          zh: termSpec.note,
+          note: termSpec.note,
+        })
+      }
     }
   }
 
@@ -451,9 +612,10 @@ export function prepareTextForSpeech(rawText: string, preferredLang?: SpeechLang
   return {
     displayText: cleanup(displayText),
     speakText: cleanup(speakText),
-    hasMath,
+    hasMath: hasMath || symbolNotes.length > 0,
     symbolNotes: symbolNotes.slice(0, 8),
     lang,
+    accent,
   }
 }
 
@@ -487,7 +649,7 @@ export function stopActiveSpeech(): void {
 
 function speakViaWebSpeech(
   text: string,
-  lang: SpeechLang,
+  accent: SpeechAccent,
   rate: number,
   onStart: () => void,
   onEnd: () => void,
@@ -499,14 +661,16 @@ function speakViaWebSpeech(
   }
 
   const utter = new SpeechSynthesisUtterance(text)
-  utter.lang = lang === 'zh' ? 'zh-CN' : 'en-US'
+  const bcp47 = accent === 'zh' ? 'zh-CN' : accent === 'en-gb' ? 'en-GB' : 'en-US'
+  utter.lang = bcp47
   utter.rate = rate
 
   const voices = window.speechSynthesis.getVoices()
-  const prefix = lang === 'zh' ? 'zh' : 'en'
+  const lowerTarget = bcp47.toLowerCase()
+  const prefix = accent === 'zh' ? 'zh' : 'en'
   const preferred =
-    voices.find((v) => v.lang.toLowerCase().startsWith(prefix) && /natural|aria|xiaoxiao|neural/i.test(v.name)) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith(lang === 'zh' ? 'zh-cn' : 'en-us')) ||
+    voices.find((v) => v.lang.toLowerCase() === lowerTarget && /natural|neural|sonia|andrew|aria|xiaoxiao/i.test(v.name)) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(lowerTarget)) ||
     voices.find((v) => v.lang.toLowerCase().startsWith(prefix))
   if (preferred) utter.voice = preferred
 
@@ -524,7 +688,7 @@ function speakViaWebSpeech(
 
 export interface PlaySpeechOptions {
   rawText: string
-  lang?: SpeechLang
+  accent?: SpeechAccent
   rate?: number
   onPrepared?: (prep: PreparedSpeech) => void
   onStateChange: (state: 'loading' | 'playing' | 'idle', provider?: 'neural' | 'offline') => void
@@ -539,7 +703,7 @@ export interface PlaySpeechOptions {
 export async function playAcademicSpeech(opts: PlaySpeechOptions): Promise<void> {
   stopActiveSpeech()
 
-  const prep = prepareTextForSpeech(opts.rawText, opts.lang)
+  const prep = prepareTextForSpeech(opts.rawText, opts.accent)
   opts.onPrepared?.(prep)
   if (!prep.speakText) {
     opts.onStateChange('idle')
@@ -560,7 +724,7 @@ export async function playAcademicSpeech(opts: PlaySpeechOptions): Promise<void>
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text: prep.speakText,
-        lang: prep.lang,
+        lang: prep.accent,
         rate,
       }),
       signal: ctrl.signal,
@@ -585,7 +749,7 @@ export async function playAcademicSpeech(opts: PlaySpeechOptions): Promise<void>
       stopActiveSpeech()
       speakViaWebSpeech(
         prep.speakText,
-        prep.lang,
+        prep.accent,
         rate,
         () => opts.onStateChange('playing', 'offline'),
         () => opts.onStateChange('idle'),
@@ -606,7 +770,7 @@ export async function playAcademicSpeech(opts: PlaySpeechOptions): Promise<void>
     void err
     speakViaWebSpeech(
       prep.speakText,
-      prep.lang,
+      prep.accent,
       rate,
       () => opts.onStateChange('playing', 'offline'),
       () => opts.onStateChange('idle'),
