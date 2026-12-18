@@ -135,30 +135,23 @@ export function DashboardView({
           })}
         </section>
 
-        {/* Parallel Core Modules */}
-        <section className="space-y-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-            模块入口
-          </h2>
+        {/* Core Navigation Cards (quiet, self-explanatory, no redundant taglines) */}
+        <section>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {coreModules.map((mod) => (
               <button
                 key={mod.id}
                 onClick={() => onEnterModule(mod.id)}
-                className="group flex flex-col justify-between rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5 text-left transition hover:border-zinc-700 hover:bg-zinc-900/80"
+                className="group flex items-center justify-between rounded-xl border border-zinc-800/90 bg-zinc-900/40 px-4 py-4 text-left transition hover:border-zinc-700 hover:bg-zinc-900/80"
               >
-                <div>
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-200">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-200">
                     <ModuleIcon name={mod.iconName} className="h-4 w-4" />
                   </div>
-                  <h3 className="mt-3.5 text-sm font-semibold text-zinc-100">{mod.title}</h3>
-                  <p className="mt-1 text-xs text-zinc-400">{mod.tagline}</p>
+                  <h3 className="text-sm font-medium text-zinc-100 truncate">{mod.title}</h3>
                 </div>
 
-                <span className="mt-5 inline-flex items-center gap-1 text-xs font-medium text-zinc-300 group-hover:text-white">
-                  {mod.actionLabel}
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </span>
+                <ArrowRight className="h-4 w-4 shrink-0 text-zinc-500 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-200" />
               </button>
             ))}
           </div>
