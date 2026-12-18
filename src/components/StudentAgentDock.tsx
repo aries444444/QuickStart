@@ -155,6 +155,14 @@ export function StudentAgentDock({
     [activeFolder, documents, notes, annotationsMap, telemetryTick],
   )
 
+  // Inherit QuickStart global AI settings whenever user updates them and hasn't set a custom dock key
+  useEffect(() => {
+    setByok((prev) => {
+      if (prev.apiKey.trim()) return prev
+      return loadByokConfig(qsSettings)
+    })
+  }, [qsSettings])
+
   // Reset opt-in doc attachment whenever active document changes or closes
   useEffect(() => {
     setAttachDocContext(false)
@@ -313,11 +321,26 @@ export function StudentAgentDock({
 
     // Decide execution route cleanly:
     // - 'local' -> local ScholarFlow backend (:8765) pinned to local self-trained model
-    // - 'cloud' -> if backend online & has cloud pool key -> backend cloud pool ('auto');
+    // - 'cloud' -> if backend online & has a configured cloud model key -> backend cloud pool ('auto');
     //              otherwise -> BYOK direct streaming straight from browser (works with 0 Python backend!)
-    const useByokDirect =
-      runTarget === 'cloud' && (!health?.ok || (!hasBackendCloudKey && Boolean(byok.apiKey.trim())))
+    const useByokDirect = runTarget === 'cloud' && !(health?.ok && hasBackendCloudKey)
 
+    if (
+      useByokDirect &&
+      !byok.apiKey.trim() &&
+      !/localhost|127\.0\.0\.1/i.test(byok.baseUrl)
+    ) {
+      sendingRef.current = false
+      setSubTab('settings')
+      onNotify?.(
+        '云端模式需先在「设置」填入 API Key（支持 Gemini / OpenAI / DeepSeek / 硅基流动）',
+        'info',
+      )
+      return
+    }
+
+    const safeTitle = rawText.replace(/\s+/g, ' ').trim().slice(0, 40) || '新对话'
+    const safeSubject = courseName.replace(/\s+/g, ' ').trim().slice(0, 64) || '综合学习'
     const now = new Date().toISOString()
     let sessionId = activeSessionId
 
@@ -326,8 +349,8 @@ export function StudentAgentDock({
         sessionId = `byok-${Date.now()}`
         const created: AgentSession = {
           id: sessionId,
-          title: rawText.slice(0, 26),
-          subject: courseName,
+          title: safeTitle,
+          subject: safeSubject,
           mode: 'explain',
           createdAt: now,
           updatedAt: now,
@@ -343,8 +366,8 @@ export function StudentAgentDock({
       if (!sessionId || sessionId.startsWith('byok-')) {
         try {
           const created = await agentApi.createSession(baseUrl, {
-            title: rawText.slice(0, 26),
-            subject: courseName,
+            title: safeTitle,
+            subject: safeSubject,
             mode: 'explain',
           })
           sessionId = created.id
@@ -353,10 +376,16 @@ export function StudentAgentDock({
           setSessions((prev) => [created, ...prev])
         } catch (err) {
           sendingRef.current = false
+          const detail = err instanceof Error ? err.message : '连接失败'
+          const isNetworkErr = /Failed to fetch|NetworkError|ECONNREFUSED|Load failed/i.test(
+            detail,
+          )
           onNotify?.(
             runTarget === 'local'
-              ? `未检测到本机模型服务 (${baseUrl})，请切换到「云端」或在本地运行 student-agent`
-              : `请先在「设置」填入云端开源模型 API Key (${err instanceof Error ? err.message : '未连接'})`,
+              ? isNetworkErr
+                ? `未检测到本机模型服务 (${baseUrl})，请先启动 student-agent 或切换到「云端」`
+                : `本机服务请求失败：${detail.slice(0, 120)}`
+              : `云端模型服务请求失败：${detail.slice(0, 120)}`,
             'error',
           )
           return
@@ -496,7 +525,7 @@ export function StudentAgentDock({
             message: backendMsg,
             mode: 'explain',
             modelOverride: runTarget === 'local' ? 'student-tuned' : 'auto',
-            subject: courseName,
+            subject: safeSubject,
             docIds: [],
           },
           callbacks,
@@ -1099,8 +1128,51 @@ export function StudentAgentDock({
               </button>
             </div>
             <p className="text-[11px] text-zinc-500">
-              填入 DeepSeek / 硅基流动 / OpenRouter 等 OpenAI 兼容接口即可在「云端」模式直接使用。
+              点选下方预设后粘贴 API Key 即可在「云端」模式直连（无需后端）：
             </p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                {
+                  label: 'Gemini',
+                  baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                  model: 'gemini-2.5-flash',
+                },
+                {
+                  label: 'OpenAI',
+                  baseUrl: 'https://api.openai.com/v1',
+                  model: 'gpt-4o-mini',
+                },
+                {
+                  label: 'DeepSeek',
+                  baseUrl: 'https://api.deepseek.com/v1',
+                  model: 'deepseek-chat',
+                },
+                {
+                  label: '硅基流动',
+                  baseUrl: 'https://api.siliconflow.cn/v1',
+                  model: 'Qwen/Qwen2.5-72B-Instruct',
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() =>
+                    setByok((p) => ({
+                      ...p,
+                      baseUrl: preset.baseUrl,
+                      model: preset.model,
+                    }))
+                  }
+                  className={`rounded-md border px-2 py-0.5 text-[10.5px] transition-colors ${
+                    byok.baseUrl.includes(preset.baseUrl.replace(/^https?:\/\//, '').split('/')[0])
+                      ? 'border-blue-500/50 bg-blue-500/15 text-blue-300'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <input
               value={byok.baseUrl}
               onChange={(e) => setByok((p) => ({ ...p, baseUrl: e.target.value }))}

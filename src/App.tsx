@@ -880,6 +880,29 @@ export function App() {
 
   void docOverrides
 
+  const toastBanner = toast ? (
+    <div
+      className={`fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
+        toast.type === 'success'
+          ? 'border-emerald-500/30 bg-zinc-900/95 text-emerald-300'
+          : toast.type === 'error'
+            ? 'border-rose-500/30 bg-zinc-900/95 text-rose-300'
+            : 'border-zinc-700 bg-zinc-900/95 text-zinc-200'
+      }`}
+    >
+      <span className="flex-1 break-words leading-relaxed">{toast.text}</span>
+      <button
+        type="button"
+        onClick={() => setToast(null)}
+        className="mt-0.5 shrink-0 rounded p-0.5 opacity-70 transition hover:bg-white/10 hover:opacity-100"
+        title="关闭提示"
+        aria-label="关闭提示"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  ) : null
+
   // Render Dashboard when on 'dashboard'
   if (activeView.type === 'dashboard') {
     return (
@@ -940,6 +963,7 @@ export function App() {
           onDismiss={dismissOnboarding}
           onOpenManual={() => setActiveView({ type: 'manual' })}
         />
+        {toastBanner}
       </>
     )
   }
@@ -1244,20 +1268,8 @@ export function App() {
         onOpenManual={() => setActiveView({ type: 'manual' })}
       />
 
-      {/* Minimal Toast */}
-      {toast && (
-        <div
-          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
-            toast.type === 'success'
-              ? 'border-emerald-500/30 bg-zinc-900/95 text-emerald-300'
-              : toast.type === 'error'
-                ? 'border-rose-500/30 bg-zinc-900/95 text-rose-300'
-                : 'border-zinc-700 bg-zinc-900/95 text-zinc-200'
-          }`}
-        >
-          {toast.text}
-        </div>
-      )}
+      {/* Minimal Dismissible Toast */}
+      {toastBanner}
     </div>
   )
 }
