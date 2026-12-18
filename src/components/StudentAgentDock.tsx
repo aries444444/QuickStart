@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  compactConversationWithAi,
   compressCourseMapWithAi,
   loadByokConfig,
   saveByokConfig,
@@ -34,6 +35,15 @@ import {
   type AgentTraceEvent,
   type ByokConfig,
 } from '../api/agentClient'
+import {
+  buildLocalFallbackCompactSummary,
+  estimateTokens,
+  formatHelpMarkdown,
+  matchSlashCommands,
+  parseSlashCommand,
+  selectActiveHistoryForApi,
+  type SlashCommandDef,
+} from '../lib/slashCommands'
 import {
   executeAgentTool,
   getAvailableAgentTools,
@@ -170,12 +180,15 @@ export function StudentAgentDock({
     Array<{ id: string; name: string; connected: boolean; toolCount: number; error?: string }>
   >([])
   const [savingMcp, setSavingMcp] = useState(false)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [slashDismissed, setSlashDismissed] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
   const messagesRef = useRef<AgentMessage[]>(messages)
   const skipNextHistoryFetchRef = useRef<string | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const draggingWidthRef = useRef(false)
   const prevUserSelectRef = useRef<string>('')
 
@@ -348,18 +361,315 @@ export function StudentAgentDock({
     return ''
   }, [activeDoc, currentReadingPage])
 
+  const slashMatches: SlashCommandDef[] = useMemo(() => {
+    if (slashDismissed || streaming) return []
+    return matchSlashCommands(input)
+  }, [input, slashDismissed, streaming])
+
   if (!open) return null
 
   const handleNewChat = () => {
     if (streaming) abortRef.current?.abort()
     setActiveSessionId(null)
     setMessages([])
+    messagesRef.current = []
     setSubTab('chat')
   }
 
-  const handleSend = async (overridePrompt?: string) => {
+  const appendNotice = (content: string) => {
+    const noticeMsg: AgentMessage = {
+      id: `notice-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sessionId: activeSessionId ?? 'local',
+      role: 'assistant',
+      kind: 'notice',
+      content,
+      trace: [],
+      createdAt: new Date().toISOString(),
+    }
+    setMessages((prev) => {
+      const next = [...prev, noticeMsg]
+      messagesRef.current = next
+      return next
+    })
+  }
+
+  const handleSlashCommand = async (rawText: string): Promise<boolean> => {
+    const parsed = parseSlashCommand(rawText)
+    if (!parsed) {
+      // Only treat single-segment `/word` as an unknown command; allow file paths like `/a/b`
+      if (/^\/[a-zA-Z][\w-]*(?:\s|$)/.test(rawText)) {
+        const unknown = rawText.split(/\s+/)[0]
+        setInput('')
+        appendNotice(`未知指令 \`${unknown}\`，输入 \`/help\` 查看可用指令。`)
+        return true
+      }
+      return false
+    }
+
+    const { command, args } = parsed
+    setInput('')
+    setSlashDismissed(false)
+    setSlashIndex(0)
+    setSubTab('chat')
+
+    switch (command.name) {
+      case 'start': {
+        handleNewChat()
+        if (args) {
+          void handleSend(args, { forceNewSession: true })
+        } else {
+          onNotify?.('已开启新对话', 'info')
+        }
+        return true
+      }
+
+      case 'clear': {
+        if (streaming) abortRef.current?.abort()
+        setMessages([])
+        messagesRef.current = []
+        if (activeSessionId) {
+          const updated = saveConversationMessages(activeSessionId, [])
+          setSessions(updated.sessions)
+        }
+        onNotify?.('已清空当前对话', 'info')
+        return true
+      }
+
+      case 'compact': {
+        if (sendingRef.current) return true
+        const activeHistory = selectActiveHistoryForApi(messagesRef.current)
+        if (activeHistory.length < 2) {
+          appendNotice('当前上下文较短，暂无需压缩。')
+          return true
+        }
+        const beforeTokens = activeHistory.reduce((sum, m) => sum + estimateTokens(m.content), 0)
+        sendingRef.current = true
+        setStreaming(true)
+        const ctrl = new AbortController()
+        abortRef.current = ctrl
+        try {
+          let summary = ''
+          let usedLocalFallback = false
+          try {
+            summary = await compactConversationWithAi(
+              byok,
+              activeHistory,
+              args || undefined,
+              ctrl.signal,
+            )
+          } catch (err) {
+            if ((err as Error).name === 'AbortError') return true
+            summary = buildLocalFallbackCompactSummary(activeHistory, args || undefined)
+            usedLocalFallback = true
+          }
+          if (ctrl.signal.aborted) return true
+
+          const afterTokens = estimateTokens(summary)
+          const checkpointMsg: AgentMessage = {
+            id: `compact-${Date.now()}`,
+            sessionId: activeSessionId ?? 'local',
+            role: 'assistant',
+            kind: 'compact',
+            content: summary,
+            compactMeta: {
+              compactedCount: activeHistory.length,
+              beforeTokens,
+              afterTokens,
+            },
+            trace: [],
+            createdAt: new Date().toISOString(),
+          }
+          setMessages((prev) => {
+            const next = [...prev, checkpointMsg]
+            messagesRef.current = next
+            if (activeSessionId) {
+              const updated = saveConversationMessages(activeSessionId, next)
+              setSessions(updated.sessions)
+            }
+            return next
+          })
+          onNotify?.(
+            usedLocalFallback ? '已使用本地摘要压缩上下文' : '上下文已压缩，后续对话将基于摘要继续',
+            'success',
+          )
+        } finally {
+          sendingRef.current = false
+          setStreaming(false)
+          abortRef.current = null
+        }
+        return true
+      }
+
+      case 'context': {
+        const activeHistory = selectActiveHistoryForApi(messagesRef.current)
+        const activeTokens = activeHistory.reduce((sum, m) => sum + estimateTokens(m.content), 0)
+        const totalChatMsgs = messagesRef.current.filter((m) => m.kind !== 'notice').length
+        const hasCompact = messagesRef.current.some((m) => m.kind === 'compact')
+        const folderDocs = activeFolder
+          ? documents.filter((d) => d.folderId === activeFolder.id)
+          : documents
+        const indexedPages = folderDocs.reduce(
+          (sum, d) => sum + Object.keys(d.extractedPages ?? {}).length,
+          0,
+        )
+        const bridge = getDesktopBridge()
+        const statuses = bridge?.mcpStatuses ? await bridge.mcpStatuses().catch(() => []) : []
+        const connectedMcp = statuses.filter((s) => s.connected)
+        const mcpToolsCount = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0)
+
+        const lines = [
+          `**当前上下文状态**`,
+          `- 模型：\`${byok.model}\``,
+          `- 有效上下文：${activeHistory.length} 条消息（约 ${activeTokens} tokens）${hasCompact ? ` · 已压缩（共 ${totalChatMsgs} 条记录）` : ''}`,
+          `- 课程索引：《${courseName}》${folderDocs.length} 份资料 · ${indexedPages} 页已提取`,
+          `- 长期记忆：${courseMemories.length} 条`,
+          `- MCP 工具：${connectedMcp.length > 0 ? `${connectedMcp.length} 个服务已连接（${mcpToolsCount} 个外部工具）` : '未连接外部服务'}`,
+        ]
+        appendNotice(lines.join('\n'))
+        return true
+      }
+
+      case 'memory': {
+        if (args) {
+          upsertLearnerMemory({
+            folderId: learnerProfile.folderId,
+            category: 'preference',
+            fact: args,
+            source: 'user',
+          })
+          window.dispatchEvent(new CustomEvent('qs-memory-updated'))
+          appendNotice(`已记入长期记忆：${args}`)
+          return true
+        }
+        if (courseMemories.length === 0) {
+          appendNotice(
+            `当前课程暂无长期记忆。\n\n可直接输入 \`/memory 重点关注特征值推导\` 手动记录，或在「画像」中管理。`,
+          )
+          return true
+        }
+        const labelMap: Record<LearnerMemoryItem['category'], string> = {
+          weakness: '薄弱点',
+          mastered: '已掌握',
+          preference: '偏好',
+        }
+        const lines = [
+          `**《${courseName}》长期记忆（${courseMemories.length}）**`,
+          ...courseMemories.map((m) => `- **[${labelMap[m.category]}]** ${m.fact}`),
+        ]
+        appendNotice(lines.join('\n'))
+        return true
+      }
+
+      case 'search': {
+        if (!args) {
+          setInput('/search ')
+          inputRef.current?.focus()
+          return true
+        }
+        const ragRes = await retrieveCourseContextHybrid({
+          query: args,
+          folderId: activeFolder?.id ?? '',
+          documents,
+          notes,
+          annotationsMap,
+          glossary: activeFolder?.glossary,
+          activeDocId: activeDoc?.id,
+          topK: 5,
+        })
+        if (ragRes.hits.length === 0) {
+          appendNotice(`未在《${courseName}》中检索到与「${args}」相关的内容。`)
+          return true
+        }
+        const lines = [
+          `**课程检索：${args}**（${ragRes.hits.length} 处命中）`,
+          ...ragRes.hits.map(
+            (h, i) =>
+              `${i + 1}. [${h.chunk.citationLabel}] ${h.chunk.text.replace(/\s+/g, ' ').slice(0, 120)}…`,
+          ),
+        ]
+        appendNotice(lines.join('\n\n'))
+        return true
+      }
+
+      case 'mcp': {
+        const bridge = getDesktopBridge()
+        if (!bridge?.mcpStatuses) {
+          appendNotice('MCP 外部工具服务仅在桌面客户端中可用。')
+          return true
+        }
+        const statuses = await bridge.mcpStatuses().catch(() => [])
+        const tools = bridge.mcpListTools ? await bridge.mcpListTools().catch(() => []) : []
+        if (statuses.length === 0) {
+          setSubTab('settings')
+          setMcpOpen(true)
+          onNotify?.('尚未配置 MCP 服务，可在下方粘贴配置 JSON', 'info')
+          return true
+        }
+        const lines = [
+          `**MCP 工具服务**`,
+          ...statuses.map(
+            (s) =>
+              `- **${s.name}**：${s.connected ? `已连接 · ${s.toolCount} 个工具` : s.error || '离线'}`,
+          ),
+          ...(tools.length > 0
+            ? ['', `可用工具：${tools.map((t) => `\`${t.name}\``).join('、')}`]
+            : []),
+        ]
+        appendNotice(lines.join('\n'))
+        return true
+      }
+
+      case 'export': {
+        const currentSession = sessions.find((s) => s.id === activeSessionId)
+        if (currentSession) {
+          await handleExportSession(currentSession)
+          return true
+        }
+        const exportable = messagesRef.current.filter((m) => m.kind !== 'notice')
+        if (exportable.length === 0) {
+          onNotify?.('当前对话暂无可导出的消息', 'info')
+          return true
+        }
+        const now = new Date().toISOString()
+        const tempSession: ArchivedConversation = {
+          id: 'temp-export',
+          title: courseName,
+          subject: courseName,
+          mode: 'explain',
+          source: 'cloud',
+          modelUsed: byok.model,
+          createdAt: now,
+          updatedAt: now,
+        }
+        const md = formatConversationMarkdown(tempSession, exportable)
+        const res = await saveExportFile({
+          fileName: `${courseName.slice(0, 32)}.md`,
+          content: md,
+          mimeType: 'text/markdown;charset=utf-8',
+          settings: qsSettings,
+        })
+        onNotify?.(res.savedPath ? `已导出至 ${res.savedPath}` : '已导出当前对话', 'success')
+        return true
+      }
+
+      case 'help': {
+        appendNotice(`**可用指令**\n\n${formatHelpMarkdown()}`)
+        return true
+      }
+    }
+  }
+
+  const handleSend = async (
+    overridePrompt?: string,
+    options?: { forceNewSession?: boolean },
+  ) => {
     const rawText = (overridePrompt ?? input).trim()
     if (!rawText || streaming || sendingRef.current) return
+
+    if (!overridePrompt && rawText.startsWith('/')) {
+      const handled = await handleSlashCommand(rawText)
+      if (handled) return
+    }
 
     if (!byok.apiKey.trim() && !/localhost|127\.0\.0\.1/i.test(byok.baseUrl)) {
       setSubTab('settings')
@@ -370,7 +680,7 @@ export function StudentAgentDock({
     sendingRef.current = true
     const ctrl = new AbortController()
     abortRef.current = ctrl
-    let sessionId = activeSessionId
+    let sessionId = options?.forceNewSession ? null : activeSessionId
     let finalModelUsed: string | undefined = byok.model
 
     try {
@@ -438,7 +748,7 @@ export function StudentAgentDock({
         setSessions(updated.sessions)
       }
 
-      const baseMessages = createdNewSession ? [] : messages
+      const baseMessages = createdNewSession ? [] : messagesRef.current
       const userMsg: AgentMessage = {
         id: `u-${Date.now()}`,
         sessionId,
@@ -457,10 +767,10 @@ export function StudentAgentDock({
         createdAt: now,
       }
 
-      const prevMessagesForApi = [...baseMessages, userMsg].map((m) => ({
-        role: m.role,
-        content: m.id === userMsg.id ? enrichedMessage : m.content,
-      }))
+      const prevMessagesForApi = selectActiveHistoryForApi(
+        [...baseMessages, userMsg],
+        enrichedMessage,
+      )
 
       const initialNextMessages = [...baseMessages, userMsg, asstMsg]
       messagesRef.current = initialNextMessages
@@ -871,6 +1181,45 @@ export function StudentAgentDock({
             ) : (
               messages.map((msg, idx) => {
                 const isLastStreaming = streaming && idx === messages.length - 1
+                if (msg.kind === 'compact') {
+                  return (
+                    <CompactCheckpointCard
+                      key={msg.id}
+                      msg={msg}
+                      documents={documents}
+                      folderId={activeFolder?.id}
+                      onJumpToPage={onJumpToPage}
+                    />
+                  )
+                }
+                if (msg.kind === 'notice') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="rounded-xl border border-zinc-800/80 bg-zinc-900/45 px-3 py-2.5 text-[12px] leading-relaxed text-zinc-300"
+                    >
+                      <div
+                        className="qs-markdown-preview space-y-1.5 break-words"
+                        onClick={(e) => {
+                          const btn = (e.target as HTMLElement | null)?.closest(
+                            '[data-cite-doc]',
+                          ) as HTMLElement | null
+                          if (!btn || !onJumpToPage) return
+                          const docId = btn.getAttribute('data-cite-doc')
+                          const page = Number(btn.getAttribute('data-cite-page') || '1')
+                          if (docId) onJumpToPage(docId, page)
+                        }}
+                        dangerouslySetInnerHTML={{
+                          __html: decorateClickableCitations(
+                            renderMarkdownWithMath(msg.content),
+                            documents,
+                            activeFolder?.id,
+                          ),
+                        }}
+                      />
+                    </div>
+                  )
+                }
                 if (msg.role === 'user') {
                   return (
                     <div key={msg.id} className="flex justify-end">
@@ -1075,18 +1424,93 @@ export function StudentAgentDock({
               </label>
             )}
 
-            <div className="rounded-xl border border-zinc-800 bg-[#10131a] focus-within:border-zinc-600 transition-colors">
+            <div className="relative rounded-xl border border-zinc-800 bg-[#10131a] focus-within:border-zinc-600 transition-colors">
+              {slashMatches.length > 0 && (
+                <div className="absolute bottom-full left-0 right-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-zinc-800 bg-[#12151e] py-1 shadow-2xl">
+                  {slashMatches.map((cmd, idx) => {
+                    const active = idx === slashIndex % slashMatches.length
+                    return (
+                      <button
+                        key={cmd.name}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onMouseEnter={() => setSlashIndex(idx)}
+                        onClick={() => {
+                          if (cmd.requiresArgs) {
+                            setInput(`/${cmd.name} `)
+                            setSlashDismissed(false)
+                            inputRef.current?.focus()
+                          } else {
+                            void handleSlashCommand(`/${cmd.name}`)
+                          }
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left transition-colors ${
+                          active ? 'bg-zinc-800/90 text-zinc-100' : 'text-zinc-300 hover:bg-zinc-800/60'
+                        }`}
+                      >
+                        <span className="font-mono text-[11.5px] text-zinc-100">{cmd.usage}</span>
+                        <span className="truncate text-[11px] text-zinc-400">{cmd.description}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
               <textarea
+                ref={inputRef}
                 rows={2}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  setInput(e.target.value)
+                  setSlashIndex(0)
+                  setSlashDismissed(false)
+                }}
                 onKeyDown={(e) => {
+                  if (slashMatches.length > 0 && !e.nativeEvent.isComposing) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault()
+                      setSlashIndex((i) => (i + 1) % slashMatches.length)
+                      return
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault()
+                      setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length)
+                      return
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setSlashDismissed(true)
+                      return
+                    }
+                    if (e.key === 'Tab') {
+                      e.preventDefault()
+                      const picked = slashMatches[slashIndex % slashMatches.length]
+                      if (picked) {
+                        setInput(`/${picked.name}${picked.acceptsArgs ? ' ' : ''}`)
+                        setSlashIndex(0)
+                      }
+                      return
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      const picked = slashMatches[slashIndex % slashMatches.length]
+                      if (picked) {
+                        if (picked.requiresArgs) {
+                          setInput(`/${picked.name} `)
+                          setSlashDismissed(false)
+                        } else {
+                          void handleSlashCommand(`/${picked.name}`)
+                        }
+                      }
+                      return
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault()
                     void handleSend()
                   }
                 }}
-                placeholder="输入问题…"
+                placeholder="输入问题，或输入 / 使用指令…"
                 className="w-full bg-transparent px-3 pt-2.5 pb-1 text-[13px] text-zinc-100 placeholder:text-zinc-500 outline-none resize-none max-h-36"
               />
 
@@ -1684,6 +2108,71 @@ function decorateClickableCitations(
     })
   }
   return parts.join('')
+}
+
+function CompactCheckpointCard({
+  msg,
+  documents,
+  folderId,
+  onJumpToPage,
+}: {
+  msg: AgentMessage
+  documents: DocumentItem[]
+  folderId?: string
+  onJumpToPage?: (docId: string, pageNumber: number) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const meta = msg.compactMeta
+  const savedPct =
+    meta && meta.beforeTokens > 0
+      ? Math.max(0, Math.round(((meta.beforeTokens - meta.afterTokens) / meta.beforeTokens) * 100))
+      : null
+
+  return (
+    <div className="py-1">
+      <div className="flex items-center gap-2">
+        <div className="h-px flex-1 bg-zinc-800/90" />
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900/70 px-2.5 py-0.5 text-[10.5px] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 transition-colors"
+        >
+          <span>
+            上下文已压缩
+            {meta
+              ? ` · ${meta.compactedCount} 条 → 摘要${savedPct !== null && savedPct > 0 ? `（约省 ${savedPct}%）` : ''}`
+              : ''}
+          </span>
+          {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        </button>
+        <div className="h-px flex-1 bg-zinc-800/90" />
+      </div>
+
+      {expanded && (
+        <div className="mt-2 rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-2.5 text-[12px] leading-relaxed text-zinc-300">
+          <div
+            className="qs-markdown-preview space-y-1.5 break-words"
+            onClick={(e) => {
+              const btn = (e.target as HTMLElement | null)?.closest(
+                '[data-cite-doc]',
+              ) as HTMLElement | null
+              if (!btn || !onJumpToPage) return
+              const docId = btn.getAttribute('data-cite-doc')
+              const page = Number(btn.getAttribute('data-cite-page') || '1')
+              if (docId) onJumpToPage(docId, page)
+            }}
+            dangerouslySetInnerHTML={{
+              __html: decorateClickableCitations(
+                renderMarkdownWithMath(msg.content),
+                documents,
+                folderId,
+              ),
+            }}
+          />
+        </div>
+      )}
+    </div>
+  )
 }
 
 function CompactTracePill({

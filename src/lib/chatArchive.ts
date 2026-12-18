@@ -193,7 +193,8 @@ export function saveConversationMessages(
   options?: { touchTimestamp?: boolean },
 ): ChatArchiveStore {
   const store = loadChatArchive()
-  store.messagesBySession[sessionId] = messages
+  const persistable = messages.filter((m) => m.kind !== 'notice')
+  store.messagesBySession[sessionId] = persistable
   const touch = options?.touchTimestamp !== false
   const now = new Date().toISOString()
   const cleanModel = sanitizeDisplayModel(modelUsed)
@@ -202,7 +203,7 @@ export function saveConversationMessages(
       ? {
           ...s,
           ...(touch ? { updatedAt: now } : {}),
-          messageCount: messages.length,
+          messageCount: persistable.length,
           ...(cleanModel ? { modelUsed: cleanModel } : {}),
         }
       : s,
@@ -344,7 +345,14 @@ export function formatConversationMarkdown(
   ]
 
   for (const msg of messages) {
-    lines.push(msg.role === 'user' ? '### 提问' : '### 回答')
+    if (msg.kind === 'notice') continue
+    lines.push(
+      msg.kind === 'compact'
+        ? '### 上下文摘要'
+        : msg.role === 'user'
+          ? '### 提问'
+          : '### 回答',
+    )
     lines.push('')
     lines.push(msg.content.trim())
     lines.push('')
