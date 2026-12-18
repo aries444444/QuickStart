@@ -31,6 +31,11 @@ import {
 } from 'lucide-react'
 import { formatFileSize, getDocumentKindMeta } from '../lib/documents'
 import { saveExportFile } from '../lib/export'
+import {
+  recordActiveDwell,
+  recordPageRevisit,
+  recordStudyLookup,
+} from '../lib/learnerTelemetry'
 import { runTesseractOcr } from '../lib/ocr'
 import { extractFormattedPdfSelection } from '../lib/scriptGeometry'
 import {
@@ -395,6 +400,9 @@ export function DocumentReader({
             ? 'zh'
             : englishAccent)
       setSpeechTarget(target)
+      if (target === 'original' && activeDoc) {
+        recordStudyLookup(activeDoc.folderId, activeDoc.id, activeDoc.title, pageNumber, text, 'speech')
+      }
 
       void playAcademicSpeech({
         rawText: text,
@@ -423,6 +431,52 @@ export function DocumentReader({
 
   const translateReqRef = useRef(0)
   const autoOcrRanRef = useRef<Set<string>>(new Set())
+  const lastActivityRef = useRef<number>(Date.now())
+  const visitedPagesRef = useRef<Set<string>>(new Set())
+  const prevTrackedPageRef = useRef<string | null>(null)
+
+  // Silent AFK-filtered active dwell timer + revisit tracker (pure local telemetry, 0 network)
+  useEffect(() => {
+    if (!isActive || !activeDoc) return
+    const markActive = () => {
+      lastActivityRef.current = Date.now()
+    }
+    window.addEventListener('pointermove', markActive, { passive: true })
+    window.addEventListener('wheel', markActive, { passive: true })
+    window.addEventListener('keydown', markActive, { passive: true })
+    window.addEventListener('mousedown', markActive, { passive: true })
+
+    const pageKey = `${activeDoc.id}:${pageNumber}`
+    if (prevTrackedPageRef.current && prevTrackedPageRef.current !== pageKey) {
+      if (visitedPagesRef.current.has(pageKey)) {
+        recordPageRevisit(activeDoc.folderId, activeDoc.id, activeDoc.title, pageNumber)
+      }
+    }
+    visitedPagesRef.current.add(pageKey)
+    prevTrackedPageRef.current = pageKey
+
+    let pendingSec = 0
+    const tick = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastActivityRef.current > 60_000) return
+      pendingSec += 2
+      if (pendingSec >= 10) {
+        recordActiveDwell(activeDoc.folderId, activeDoc.id, activeDoc.title, pageNumber, pendingSec)
+        pendingSec = 0
+      }
+    }, 2000)
+
+    return () => {
+      window.clearInterval(tick)
+      if (pendingSec > 0) {
+        recordActiveDwell(activeDoc.folderId, activeDoc.id, activeDoc.title, pageNumber, pendingSec)
+      }
+      window.removeEventListener('pointermove', markActive)
+      window.removeEventListener('wheel', markActive)
+      window.removeEventListener('keydown', markActive)
+      window.removeEventListener('mousedown', markActive)
+    }
+  }, [isActive, activeDoc, pageNumber])
   const popoverDragRef = useRef<{
     target: 'translate' | 'annotate'
     startX: number
@@ -750,6 +804,16 @@ export function DocumentReader({
     ) => {
       const cleaned = quote.replace(/\s+\n/g, '\n').trim()
       if (!cleaned) return
+      if (activeDoc) {
+        recordStudyLookup(
+          activeDoc.folderId,
+          activeDoc.id,
+          activeDoc.title,
+          pageNumber,
+          cleaned,
+          'translate',
+        )
+      }
       const reqId = ++translateReqRef.current
       const { x, y } = clampPopoverPos(clientX, clientY, 370, 230)
 

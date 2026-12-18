@@ -3,15 +3,16 @@ import {
   AlertCircle,
   ArrowUp,
   BookOpen,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Copy,
-  Cpu,
   FileText,
-  FlaskConical,
   History,
+  Laptop,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
@@ -19,38 +20,54 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Settings2,
   Sparkles,
   Square,
   Trash2,
-  Upload,
   Wrench,
   X,
 } from 'lucide-react'
 import {
   agentApi,
+  compressCourseMapWithAi,
   loadAgentBaseUrl,
+  loadAgentRunTarget,
+  loadByokConfig,
+  loadLocalByokChats,
   saveAgentBaseUrl,
+  saveAgentRunTarget,
+  saveByokConfig,
+  saveLocalByokChats,
+  streamByokCloudChat,
   streamQuickStartAgent,
-  type AgentDoc,
   type AgentHealth,
   type AgentMessage,
-  type AgentMode,
   type AgentModelEntry,
+  type AgentRunTarget,
   type AgentSession,
   type AgentTraceEvent,
   type AgentTrainingStatus,
+  type ByokConfig,
 } from '../api/agentClient'
+import {
+  buildAdaptivePromptContext,
+  buildCourseLearnerProfile,
+  clearCourseTelemetry,
+  dismissSuggestionTip,
+  formatStudyDuration,
+  saveCourseMap,
+} from '../lib/learnerTelemetry'
 import { renderMarkdownWithMath } from '../lib/markdownMath'
-import type { DocumentItem } from '../types'
+import { getDocumentReadingState } from '../lib/storage'
+import type {
+  AppSettings,
+  CourseFolder,
+  CourseNote,
+  DocumentAnnotation,
+  DocumentItem,
+} from '../types'
 
-type DockSubTab = 'chat' | 'history' | 'docs' | 'models' | 'training'
-
-const MODE_LABELS: Record<AgentMode, { label: string; hint: string }> = {
-  socratic: { label: '苏格拉底', hint: '分步引导提问，不直接抛答案' },
-  explain: { label: '深度精讲', hint: '直觉 → 定义 → 例题 → 易错点' },
-  coach: { label: '刷题诊断', hint: '错因定位与变式微练' },
-  sprint: { label: '考前复习', hint: '高频考点提炼与主动回忆' },
-}
+type DockSubTab = 'chat' | 'profile' | 'history' | 'settings'
 
 export interface StudentAgentDockProps {
   open: boolean
@@ -58,9 +75,13 @@ export interface StudentAgentDockProps {
   allowPin?: boolean
   onTogglePin: () => void
   onClose: () => void
-  /** Read-only context from QuickStart (never mutates QuickStart state or files) */
-  activeCourseName?: string
+  /** Strictly read-only QuickStart workspace data for adaptive personalization */
+  activeFolder: CourseFolder | null
+  documents: DocumentItem[]
+  notes: CourseNote[]
+  annotationsMap: Record<string, DocumentAnnotation[]>
   activeDoc?: DocumentItem | null
+  qsSettings: AppSettings
   onNotify?: (text: string, type?: 'info' | 'success' | 'error') => void
 }
 
@@ -70,31 +91,34 @@ export function StudentAgentDock({
   allowPin = true,
   onTogglePin,
   onClose,
-  activeCourseName,
+  activeFolder,
+  documents,
+  notes,
+  annotationsMap,
   activeDoc,
+  qsSettings,
   onNotify,
 }: StudentAgentDockProps) {
   const [baseUrl, setBaseUrl] = useState<string>(() => loadAgentBaseUrl())
   const [baseUrlInput, setBaseUrlInput] = useState<string>(() => loadAgentBaseUrl())
+  const [runTarget, setRunTarget] = useState<AgentRunTarget>(() => loadAgentRunTarget())
+  const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig(qsSettings))
   const [subTab, setSubTab] = useState<DockSubTab>('chat')
-  const [width, setWidth] = useState<number>(420)
+  const [width, setWidth] = useState<number>(416)
 
   const [health, setHealth] = useState<AgentHealth | null>(null)
   const [sessions, setSessions] = useState<AgentSession[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [models, setModels] = useState<AgentModelEntry[]>([])
-  const [docs, setDocs] = useState<AgentDoc[]>([])
-  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([])
   const [training, setTraining] = useState<AgentTrainingStatus | null>(null)
 
-  const [mode, setMode] = useState<AgentMode>('socratic')
-  const [modelOverride, setModelOverride] = useState<string>('auto')
-  const [subject, setSubject] = useState<string>(activeCourseName || '综合学习')
   const [attachDocContext, setAttachDocContext] = useState<boolean>(false)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [compressingMap, setCompressingMap] = useState(false)
+  const [telemetryTick, setTelemetryTick] = useState(0)
 
   const [draftModels, setDraftModels] = useState<AgentModelEntry[] | null>(null)
   const [savingModels, setSavingModels] = useState(false)
@@ -108,42 +132,65 @@ export function StudentAgentDock({
   const draggingWidthRef = useRef(false)
   const prevUserSelectRef = useRef<string>('')
 
-  // Follow active QuickStart course name passively when switching courses
-  useEffect(() => {
-    if (activeCourseName && !activeSessionId) {
-      setSubject(activeCourseName)
-    }
-  }, [activeCourseName, activeSessionId])
+  const courseName = activeFolder?.name || '综合学习'
 
-  // Reset opt-in doc context whenever the active document changes or closes (prevents cross-doc leakage)
+  // Live refresh when DocumentReader writes new dwell/revisit/lookup telemetry
+  useEffect(() => {
+    const onTelemetry = () => setTelemetryTick((n) => n + 1)
+    window.addEventListener('qs-telemetry-updated', onTelemetry)
+    return () => window.removeEventListener('qs-telemetry-updated', onTelemetry)
+  }, [])
+
+  // Build transparent local Learner Profile & Dot-style proactive suggestions
+  const learnerProfile = useMemo(
+    () => {
+      void telemetryTick
+      return buildCourseLearnerProfile({
+        folder: activeFolder,
+        documents,
+        notes,
+        annotationsMap,
+      })
+    },
+    [activeFolder, documents, notes, annotationsMap, telemetryTick],
+  )
+
+  // Reset opt-in doc attachment whenever active document changes or closes
   useEffect(() => {
     setAttachDocContext(false)
   }, [activeDoc?.id])
 
-  // Abort any in-flight SSE stream on unmount
+  // Abort active SSE stream on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort()
     }
   }, [])
 
-  const refreshAll = useCallback(
+  const refreshBackend = useCallback(
     async (targetBase = baseUrl) => {
       try {
-        const [h, sRes, mRes, dRes, tRes] = await Promise.all([
+        const [h, sRes, mRes, tRes] = await Promise.all([
           agentApi.health(targetBase).catch(() => null),
-          agentApi.listSessions(targetBase).catch(() => ({ sessions: [] })),
-          agentApi.listModels(targetBase).catch(() => ({ models: [] })),
-          agentApi.listDocs(targetBase).catch(() => ({ docs: [] })),
+          agentApi.listSessions(targetBase).catch(() => null),
+          agentApi.listModels(targetBase).catch(() => null),
           agentApi.trainingStatus(targetBase).catch(() => null),
         ])
         setHealth(h)
-        setSessions(sRes.sessions)
-        setModels(mRes.models)
-        setDocs(dRes.docs)
+        if (mRes) setModels(mRes.models)
         setTraining(tRes)
+
+        const localStore = loadLocalByokChats()
+        const mergedSessions = [
+          ...(sRes?.sessions ?? []),
+          ...localStore.sessions.filter(
+            (ls) => !(sRes?.sessions ?? []).some((rs) => rs.id === ls.id),
+          ),
+        ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        setSessions(mergedSessions)
       } catch {
         setHealth(null)
+        setSessions(loadLocalByokChats().sessions)
       }
     },
     [baseUrl],
@@ -151,9 +198,9 @@ export function StudentAgentDock({
 
   useEffect(() => {
     if (open) {
-      void refreshAll()
+      void refreshBackend()
     }
-  }, [open, refreshAll])
+  }, [open, refreshBackend])
 
   useEffect(() => {
     if (!activeSessionId) {
@@ -162,6 +209,11 @@ export function StudentAgentDock({
     }
     if (skipNextHistoryFetchRef.current === activeSessionId) {
       skipNextHistoryFetchRef.current = null
+      return
+    }
+    if (activeSessionId.startsWith('byok-')) {
+      const store = loadLocalByokChats()
+      setMessages(store.messagesBySession[activeSessionId] ?? [])
       return
     }
     let cancelled = false
@@ -182,7 +234,7 @@ export function StudentAgentDock({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, streaming])
 
-  // Drag left edge to resize dock width cleanly (safely restores userSelect even on unmount)
+  // Safe left-edge resize handle
   useEffect(() => {
     const restoreSelection = () => {
       if (draggingWidthRef.current) {
@@ -192,7 +244,7 @@ export function StudentAgentDock({
     }
     const onMove = (e: MouseEvent) => {
       if (!draggingWidthRef.current) return
-      const maxAllowed = Math.max(340, Math.min(640, Math.floor(window.innerWidth * 0.52)))
+      const maxAllowed = Math.max(340, Math.min(620, Math.floor(window.innerWidth * 0.52)))
       const next = Math.min(maxAllowed, Math.max(340, window.innerWidth - e.clientX))
       setWidth(next)
     }
@@ -205,30 +257,44 @@ export function StudentAgentDock({
     }
   }, [])
 
+  const currentReadingPage = useMemo(() => {
+    if (!activeDoc) return undefined
+    return getDocumentReadingState(activeDoc.id)?.pageNumber
+  }, [activeDoc, telemetryTick])
+
   const docExcerpt = useMemo(() => {
     if (!activeDoc) return ''
     if (activeDoc.extractedPages) {
-      const joined = Object.entries(activeDoc.extractedPages)
-        .sort(([a], [b]) => Number(a) - Number(b))
+      const targetPage = currentReadingPage ?? 1
+      const pageOrder = [targetPage, targetPage - 1, targetPage + 1].filter(
+        (p) => p > 0 && activeDoc.extractedPages?.[p],
+      )
+      const fallbackOrder = Object.keys(activeDoc.extractedPages)
+        .map(Number)
+        .sort((a, b) => a - b)
         .slice(0, 3)
-        .map(([p, text]) => `[P${p}] ${text.slice(0, 450)}`)
+      const pick = pageOrder.length ? pageOrder : fallbackOrder
+      const joined = pick
+        .map((p) => `[P${p}] ${(activeDoc.extractedPages?.[p] || '').slice(0, 480)}`)
         .join('\n')
       if (joined.trim()) return joined.slice(0, 1400)
     }
     if (activeDoc.rawText) return activeDoc.rawText.slice(0, 1400)
     return ''
-  }, [activeDoc])
+  }, [activeDoc, currentReadingPage])
 
   if (!open) return null
 
   const activeModels = draftModels ?? models
+  const hasBackendCloudKey = models.some(
+    (m) => m.enabled && m.role !== 'student' && Boolean(m.hasApiKey),
+  )
 
   const handleNewChat = () => {
     if (streaming) abortRef.current?.abort()
     setActiveSessionId(null)
     setMessages([])
     setSubTab('chat')
-    setSubject(activeCourseName || '综合学习')
   }
 
   const handleSend = async (overridePrompt?: string) => {
@@ -236,43 +302,73 @@ export function StudentAgentDock({
     if (!rawText || streaming || sendingRef.current) return
     sendingRef.current = true
 
-    let finalMessage = rawText
+    const adaptiveCtx = buildAdaptivePromptContext(learnerProfile, activeDoc, currentReadingPage)
+    let enrichedMessage = rawText
     if (attachDocContext && activeDoc) {
       const ctxHeader = docExcerpt
-        ? `【当前 QuickStart 阅读文档：${activeDoc.title}】\n${docExcerpt}\n\n【我的问题】\n`
+        ? `【当前 QuickStart 阅读文档：${activeDoc.title}${currentReadingPage ? ` P${currentReadingPage}` : ''}】\n${docExcerpt}\n\n【我的问题】\n`
         : `【当前 QuickStart 阅读文档：${activeDoc.title}】\n`
-      finalMessage = `${ctxHeader}${rawText}`
+      enrichedMessage = `${ctxHeader}${rawText}`
     }
 
+    // Decide execution route cleanly:
+    // - 'local' -> local ScholarFlow backend (:8765) pinned to local self-trained model
+    // - 'cloud' -> if backend online & has cloud pool key -> backend cloud pool ('auto');
+    //              otherwise -> BYOK direct streaming straight from browser (works with 0 Python backend!)
+    const useByokDirect =
+      runTarget === 'cloud' && (!health?.ok || (!hasBackendCloudKey && Boolean(byok.apiKey.trim())))
+
+    const now = new Date().toISOString()
     let sessionId = activeSessionId
-    if (!sessionId) {
-      try {
-        const created = await agentApi.createSession(baseUrl, {
+
+    if (useByokDirect) {
+      if (!sessionId || !sessionId.startsWith('byok-')) {
+        sessionId = `byok-${Date.now()}`
+        const created: AgentSession = {
+          id: sessionId,
           title: rawText.slice(0, 26),
-          subject: subject || activeCourseName || '综合学习',
-          mode,
-        })
-        sessionId = created.id
-        skipNextHistoryFetchRef.current = created.id
-        setActiveSessionId(created.id)
+          subject: courseName,
+          mode: 'explain',
+          createdAt: now,
+          updatedAt: now,
+        }
+        skipNextHistoryFetchRef.current = sessionId
+        setActiveSessionId(sessionId)
         setSessions((prev) => [created, ...prev])
-      } catch (err) {
-        sendingRef.current = false
-        onNotify?.(
-          `AI 导师后端未连接 (${baseUrl})：${err instanceof Error ? err.message : '请先启动 student-agent 后端'}`,
-          'error',
-        )
-        return
+        const localStore = loadLocalByokChats()
+        localStore.sessions = [created, ...localStore.sessions].slice(0, 40)
+        saveLocalByokChats(localStore)
+      }
+    } else {
+      if (!sessionId || sessionId.startsWith('byok-')) {
+        try {
+          const created = await agentApi.createSession(baseUrl, {
+            title: rawText.slice(0, 26),
+            subject: courseName,
+            mode: 'explain',
+          })
+          sessionId = created.id
+          skipNextHistoryFetchRef.current = created.id
+          setActiveSessionId(created.id)
+          setSessions((prev) => [created, ...prev])
+        } catch (err) {
+          sendingRef.current = false
+          onNotify?.(
+            runTarget === 'local'
+              ? `未检测到本机模型服务 (${baseUrl})，请切换到「云端」或在本地运行 student-agent`
+              : `请先在「设置」填入云端开源模型 API Key (${err instanceof Error ? err.message : '未连接'})`,
+            'error',
+          )
+          return
+        }
       }
     }
 
-    const now = new Date().toISOString()
     const userMsg: AgentMessage = {
       id: `u-${Date.now()}`,
       sessionId,
       role: 'user',
       content: rawText,
-      mode,
       trace: [],
       createdAt: now,
     }
@@ -282,10 +378,14 @@ export function StudentAgentDock({
       sessionId,
       role: 'assistant',
       content: '',
-      mode,
       trace: [],
       createdAt: now,
     }
+
+    const prevMessagesForByok = [...messages, userMsg].map((m) => ({
+      role: m.role,
+      content: m.id === userMsg.id ? enrichedMessage : m.content,
+    }))
 
     setInput('')
     setSubTab('chat')
@@ -309,78 +409,101 @@ export function StudentAgentDock({
       )
     }
 
+    const callbacks = {
+      onRoute: (d: {
+        modelId: string
+        modelName: string
+        provider: string
+        reason: string
+        taskType: string
+      }) =>
+        upsertTrace({
+          id: 'route',
+          kind: 'route',
+          title: `${d.modelName}`,
+          detail: `${d.provider} · ${d.reason}`,
+          status: 'done',
+        }),
+      onStep: (d: { id: string; title: string; status: 'running' | 'done'; detail?: string }) =>
+        upsertTrace({
+          id: d.id,
+          kind: 'step',
+          title: d.title,
+          detail: d.detail,
+          status: d.status,
+        }),
+      onToolCall: (d: { id: string; name: string; args: Record<string, unknown> }) =>
+        upsertTrace({
+          id: `tool-${d.id}`,
+          kind: 'tool_call',
+          title: `调用工具: ${d.name}`,
+          detail: JSON.stringify(d.args),
+          status: 'running',
+        }),
+      onToolResult: (d: { id: string; name: string; summary: string; ok: boolean }) =>
+        upsertTrace({
+          id: `tool-${d.id}`,
+          kind: 'tool_result',
+          title: `${d.name}`,
+          detail: d.summary,
+          status: d.ok ? 'done' : 'error',
+        }),
+      onToken: (d: { text: string }) =>
+        setMessages((prev) =>
+          prev.map((m) => (m.id === asstId ? { ...m, content: m.content + d.text } : m)),
+        ),
+      onDone: (d: { messageId: string; fullText: string; modelUsed: string }) => {
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === asstId
+              ? {
+                  ...m,
+                  id: d.messageId || m.id,
+                  content: d.fullText || m.content,
+                  modelUsed: d.modelUsed,
+                }
+              : m,
+          )
+          if (useByokDirect && sessionId) {
+            const store = loadLocalByokChats()
+            store.messagesBySession[sessionId] = next
+            store.sessions = store.sessions.map((s) =>
+              s.id === sessionId ? { ...s, updatedAt: new Date().toISOString() } : s,
+            )
+            saveLocalByokChats(store)
+          }
+          return next
+        })
+      },
+      onError: (msg: string) =>
+        setMessages((prev) =>
+          prev.map((m) => (m.id === asstId ? { ...m, content: m.content || `请求出错：${msg}` } : m)),
+        ),
+    }
+
     try {
-      await streamQuickStartAgent(
-        baseUrl,
-        {
-          sessionId,
-          message: finalMessage,
-          mode,
-          modelOverride,
-          subject: subject || activeCourseName || '综合学习',
-          docIds: selectedDocIds,
-        },
-        {
-          onRoute: (d) =>
-            upsertTrace({
-              id: 'route',
-              kind: 'route',
-              title: `路由至 ${d.modelName}`,
-              detail: `${d.provider} · ${d.taskType} — ${d.reason}`,
-              status: 'done',
-            }),
-          onStep: (d) =>
-            upsertTrace({
-              id: d.id,
-              kind: 'step',
-              title: d.title,
-              detail: d.detail,
-              status: d.status,
-            }),
-          onToolCall: (d) =>
-            upsertTrace({
-              id: `tool-${d.id}`,
-              kind: 'tool_call',
-              title: `调用工具: ${d.name}`,
-              detail: JSON.stringify(d.args),
-              status: 'running',
-            }),
-          onToolResult: (d) =>
-            upsertTrace({
-              id: `tool-${d.id}`,
-              kind: 'tool_result',
-              title: `${d.name} ${d.ok ? '已完成' : '异常'}`,
-              detail: d.summary,
-              status: d.ok ? 'done' : 'error',
-            }),
-          onToken: (d) =>
-            setMessages((prev) =>
-              prev.map((m) => (m.id === asstId ? { ...m, content: m.content + d.text } : m)),
-            ),
-          onDone: (d) =>
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === asstId
-                  ? {
-                      ...m,
-                      id: d.messageId || m.id,
-                      content: d.fullText || m.content,
-                      modelUsed: d.modelUsed,
-                    }
-                  : m,
-              ),
-            ),
-          onError: (msg) =>
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === asstId ? { ...m, content: m.content || `请求出错：${msg}` } : m,
-              ),
-            ),
-        },
-        ctrl.signal,
-      )
-      const sRes = await agentApi.listSessions(baseUrl).catch(() => null)
-      if (sRes) setSessions(sRes.sessions)
+      if (useByokDirect) {
+        await streamByokCloudChat(byok, prevMessagesForByok, adaptiveCtx, callbacks, ctrl.signal)
+      } else {
+        // Inject compact adaptive context quietly for backend too
+        const backendMsg = adaptiveCtx
+          ? `${enrichedMessage}\n\n[学习画像参考] ${adaptiveCtx.replace(/\n+/g, ' | ').slice(0, 600)}`
+          : enrichedMessage
+        await streamQuickStartAgent(
+          baseUrl,
+          {
+            sessionId,
+            message: backendMsg,
+            mode: 'explain',
+            modelOverride: runTarget === 'local' ? 'student-tuned' : 'auto',
+            subject: courseName,
+            docIds: [],
+          },
+          callbacks,
+          ctrl.signal,
+        )
+        void refreshBackend()
+      }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setMessages((prev) =>
@@ -390,7 +513,7 @@ export function StudentAgentDock({
                   ...m,
                   content:
                     m.content ||
-                    `未能连接到本地学习 Agent 后端 (${baseUrl})，请确认已运行 \`student-agent\\scripts\\dev.ps1\`。`,
+                    `${err instanceof Error ? err.message : '请求失败，请检查「设置」中的模型配置'}`,
                 }
               : m,
           ),
@@ -403,23 +526,25 @@ export function StudentAgentDock({
     }
   }
 
-  const updateDraftModel = (id: string, patch: Partial<AgentModelEntry>) => {
-    const base = draftModels ?? models
-    setDraftModels(base.map((m) => (m.id === id ? { ...m, ...patch } : m)))
-  }
-
-  const handleSaveModels = async () => {
-    if (!draftModels) return
-    setSavingModels(true)
+  const handleCompressCourseMap = async () => {
+    setCompressingMap(true)
     try {
-      const res = await agentApi.saveModels(baseUrl, draftModels)
-      setModels(res.models)
-      setDraftModels(null)
-      onNotify?.('开源模型池配置已保存', 'success')
+      const summaryMarkdown = await compressCourseMapWithAi(
+        byok,
+        learnerProfile.courseName,
+        learnerProfile.localCourseDigest,
+      )
+      saveCourseMap({
+        folderId: learnerProfile.folderId,
+        summaryMarkdown,
+        generatedBy: 'ai',
+        updatedAt: new Date().toISOString(),
+      })
+      onNotify?.(`已用云端模型压缩「${learnerProfile.courseName}」核心知识地图`, 'success')
     } catch (err) {
-      onNotify?.(`保存失败：${err instanceof Error ? err.message : '未知错误'}`, 'error')
+      onNotify?.(err instanceof Error ? err.message : '压缩失败', 'error')
     } finally {
-      setSavingModels(false)
+      setCompressingMap(false)
     }
   }
 
@@ -439,26 +564,27 @@ export function StudentAgentDock({
           document.body.style.userSelect = 'none'
         }}
         className="absolute inset-y-0 left-0 w-1 cursor-ew-resize hover:bg-blue-500/40 transition-colors"
-        title="拖拽调整 AI 导师面板宽度"
+        title="拖拽调整面板宽度"
       />
 
-      {/* Clean Antigravity-style Dock Header */}
+      {/* Minimal Header */}
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-800/90 px-3">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-              health?.ok ? 'bg-emerald-400' : 'bg-amber-400'
+              runTarget === 'local'
+                ? health?.localLoraReady
+                  ? 'bg-emerald-400'
+                  : 'bg-amber-400'
+                : byok.apiKey || hasBackendCloudKey
+                  ? 'bg-blue-400'
+                  : 'bg-amber-400'
             }`}
-            title={health?.ok ? `Agent 在线 (${baseUrl})` : 'Agent 后端未连接'}
           />
           <span className="text-xs font-semibold tracking-tight text-zinc-100 truncate">
             AI 导师
           </span>
-          {training?.adapterReady && (
-            <span className="rounded-full bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-300 shrink-0">
-              LoRA
-            </span>
-          )}
+          <span className="text-[10.5px] text-zinc-500 truncate">{courseName}</span>
         </div>
 
         <div className="flex items-center gap-0.5">
@@ -466,7 +592,7 @@ export function StudentAgentDock({
             type="button"
             onClick={handleNewChat}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100 transition-colors"
-            title="新建学习对话"
+            title="新建对话"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
           </button>
@@ -479,7 +605,7 @@ export function StudentAgentDock({
                   ? 'bg-blue-500/15 text-blue-300'
                   : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100'
               }`}
-              title={pinned ? '切换为右侧悬浮抽屉（不挤占主窗口）' : '固定为 Antigravity 并排分栏'}
+              title={pinned ? '切换为右侧悬浮抽屉（不挤窗）' : '固定为并排分栏'}
             >
               {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
             </button>
@@ -488,23 +614,22 @@ export function StudentAgentDock({
             type="button"
             onClick={onClose}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100 transition-colors"
-            title="收起 AI 导师 (Alt+A)"
+            title="收起 (Alt+A)"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Slim Sub-Navigation Bar */}
+      {/* Ultra-Clean 4-Tab Navigation */}
       <div className="flex items-center justify-between border-b border-zinc-800/70 px-2.5 py-1.5 text-[11px]">
         <div className="flex items-center gap-1">
           {(
             [
               { id: 'chat', label: '对话', icon: MessageSquare },
+              { id: 'profile', label: '画像', icon: Brain },
               { id: 'history', label: '历史', icon: History },
-              { id: 'docs', label: `资料${docs.length ? ` ${docs.length}` : ''}`, icon: BookOpen },
-              { id: 'models', label: '模型池', icon: Cpu },
-              { id: 'training', label: '专训', icon: FlaskConical },
+              { id: 'settings', label: '设置', icon: Settings2 },
             ] as const
           ).map((t) => {
             const Icon = t.icon
@@ -526,63 +651,94 @@ export function StudentAgentDock({
             )
           })}
         </div>
-        <span className="text-[10px] text-zinc-500 hidden sm:inline">
-          {pinned ? '并排分栏' : '悬浮不挤窗'}
-        </span>
+        <span className="text-[10px] text-zinc-500">{pinned ? '并排分栏' : '悬浮不挤窗'}</span>
       </div>
 
-      {/* Main Dock Body */}
+      {/* TAB 1: Unified Natural Q&A Chat + Dot-Style Proactive Suggestions */}
       {subTab === 'chat' && (
         <>
           <div className="flex-1 overflow-y-auto px-3.5 py-4 space-y-4">
             {messages.length === 0 ? (
-              <div className="pt-8 space-y-5">
-                <div className="text-center space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/70 px-2.5 py-0.5 text-[11px] text-zinc-400">
-                    <Sparkles className="h-3 w-3 text-blue-400" />
-                    纯语言开源池 · 9 门本地课程库 · 自训 LoRA
-                  </div>
-                  <h3 className="text-[15px] font-semibold text-zinc-100">
-                    不打断阅读，随时发问
-                  </h3>
+              <div className="pt-6 space-y-5">
+                <div className="text-center space-y-1">
+                  <h3 className="text-[15px] font-semibold text-zinc-100">直接问就行</h3>
                   <p className="text-[12px] text-zinc-500">
-                    当前为{pinned ? '并排停靠' : '右侧悬浮抽屉'}模式，按{' '}
-                    <kbd className="rounded bg-zinc-800 px-1 py-0.5 text-[10px] text-zinc-300">
-                      Alt+A
-                    </kbd>{' '}
-                    随时收合。
+                    自动结合《{courseName}》的学习画像与卡壳记录自适应解答
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  {[
-                    {
-                      title: '苏格拉底引导特征值几何意义',
-                      prompt:
-                        '帮我用苏格拉底的方式理解特征值和特征向量的几何意义，先别直接给完整答案。',
-                    },
-                    {
-                      title: 'SymPy 验算微积分推导',
-                      prompt:
-                        '请分步讲解 integrate(x * exp(x), x) 并调用符号验算核对最终结果。',
-                    },
-                    {
-                      title: '从本地课程库检索考点',
-                      prompt:
-                        '结合我本地 MTH113 和南瓜书的笔记，帮我梳理贝叶斯公式与极大似然估计的联系。',
-                    },
-                  ].map((s) => (
-                    <button
-                      key={s.title}
-                      type="button"
-                      onClick={() => void handleSend(s.prompt)}
-                      className="w-full text-left rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-2.5 hover:border-zinc-700 hover:bg-zinc-900 transition-colors"
-                    >
-                      <div className="text-[12.5px] font-medium text-zinc-200">{s.title}</div>
-                      <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{s.prompt}</div>
-                    </button>
-                  ))}
-                </div>
+                {/* Dot-Style Real Proactive Suggestions from Local Telemetry */}
+                {learnerProfile.suggestions.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between px-0.5 text-[11px] text-zinc-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Sparkles className="h-3 w-3 text-blue-400" /> 基于你近期阅读行为的强化建议
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('profile')}
+                        className="text-zinc-400 hover:text-zinc-200"
+                      >
+                        查看画像 →
+                      </button>
+                    </div>
+                    {learnerProfile.suggestions.map((sug) => (
+                      <div
+                        key={sug.id}
+                        className="group relative rounded-xl border border-zinc-800/90 bg-zinc-900/45 p-3 hover:border-zinc-700 hover:bg-zinc-900 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleSend(sug.prompt)}
+                          className="w-full text-left pr-5"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-300">
+                              {sug.tag}
+                            </span>
+                            <span className="text-[12.5px] font-medium text-zinc-200 truncate">
+                              {sug.title}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-zinc-500 mt-1 line-clamp-2">
+                            {sug.detail}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dismissSuggestionTip(sug.id)}
+                          className="absolute top-2.5 right-2.5 rounded p-0.5 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-zinc-300"
+                          title="忽略此建议"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {[
+                      {
+                        title: '帮我讲透当前课程最核心的概念',
+                        prompt: `请用通俗直觉加清晰公式，帮我梳理《${courseName}》里最核心的基础概念和常见易错点。`,
+                      },
+                      {
+                        title: '一步步引导我做题（别直接给答案）',
+                        prompt: `我想练一道《${courseName}》的经典题，请先出题并提示第一步思路，等我回答再往下推。`,
+                      },
+                    ].map((s) => (
+                      <button
+                        key={s.title}
+                        type="button"
+                        onClick={() => void handleSend(s.prompt)}
+                        className="w-full text-left rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-2.5 hover:border-zinc-700 hover:bg-zinc-900 transition-colors"
+                      >
+                        <div className="text-[12.5px] font-medium text-zinc-200">{s.title}</div>
+                        <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{s.prompt}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               messages.map((msg, idx) => {
@@ -605,7 +761,7 @@ export function StudentAgentDock({
                         dangerouslySetInnerHTML={{ __html: renderMarkdownWithMath(msg.content) }}
                       />
                     ) : isLastStreaming ? (
-                      <div className="text-xs text-zinc-500 animate-pulse">正在思考与核验...</div>
+                      <div className="text-xs text-zinc-500 animate-pulse">正在思考...</div>
                     ) : null}
                     {!isLastStreaming && msg.content && (
                       <div className="flex items-center gap-2.5 pt-0.5 opacity-0 group-hover:opacity-100 transition-opacity text-[11px] text-zinc-500">
@@ -638,7 +794,7 @@ export function StudentAgentDock({
             <div ref={bottomRef} />
           </div>
 
-          {/* Unified Antigravity-Style Floating Composer Pill */}
+          {/* Ultra-Minimal Floating Composer: ONLY [本地 | 云端] + Send */}
           <div className="shrink-0 border-t border-zinc-800/80 bg-[#0b0d12] p-2.5 space-y-2">
             {activeDoc && (
               <label className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/70 px-2.5 py-0.5 text-[11px] text-zinc-300 cursor-pointer max-w-full">
@@ -649,7 +805,10 @@ export function StudentAgentDock({
                   className="accent-blue-500"
                 />
                 <FileText className="h-3 w-3 text-blue-400 shrink-0" />
-                <span className="truncate">附带当前文档：{activeDoc.title}</span>
+                <span className="truncate">
+                  附带当前页：{activeDoc.title}
+                  {currentReadingPage ? ` P${currentReadingPage}` : ''}
+                </span>
               </label>
             )}
 
@@ -664,84 +823,201 @@ export function StudentAgentDock({
                     void handleSend()
                   }
                 }}
-                placeholder={`${MODE_LABELS[mode].hint}… Enter 发送`}
+                placeholder="直接提问… Enter 发送，Shift+Enter 换行"
                 className="w-full bg-transparent px-3 pt-2.5 pb-1 text-[13px] text-zinc-100 placeholder:text-zinc-500 outline-none resize-none max-h-36"
               />
 
-              <div className="flex items-center justify-between gap-1.5 px-2 pb-2 pt-1 flex-wrap">
-                <div className="flex items-center gap-1 flex-wrap">
-                  <div className="inline-flex rounded-lg bg-zinc-900 p-0.5">
-                    {(Object.keys(MODE_LABELS) as AgentMode[]).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setMode(m)}
-                        className={`rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors ${
-                          mode === m
-                            ? 'bg-zinc-700 text-zinc-100 font-medium'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {MODE_LABELS[m].label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <select
-                    value={modelOverride}
-                    onChange={(e) => setModelOverride(e.target.value)}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10.5px] text-zinc-300 outline-none max-w-[120px]"
-                    title="选择纯语言开源模型或自动路由"
+              <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
+                {/* Clean 2-way Local / Cloud switch */}
+                <div className="inline-flex items-center rounded-lg bg-zinc-900 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRunTarget('local')
+                      saveAgentRunTarget('local')
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                      runTarget === 'local'
+                        ? 'bg-zinc-700 text-zinc-100 font-medium'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    title="本机 RTX 4060 自训学生模型（零 API 费用、离线可用）"
                   >
-                    <option value="auto">Auto 路由</option>
-                    {models
-                      .filter((m) => m.enabled)
-                      .map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                  </select>
+                    <Laptop className="h-3 w-3" />
+                    本地
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRunTarget('cloud')
+                      saveAgentRunTarget('cloud')
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                      runTarget === 'cloud'
+                        ? 'bg-blue-600/80 text-white font-medium'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    title="强开源云端模型池 / 直连 BYOK（复杂推导更精准）"
+                  >
+                    <Cloud className="h-3 w-3" />
+                    云端
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <input
-                    value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
-                    className="w-16 rounded-md border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10.5px] text-zinc-300 text-center outline-none"
-                    title="学科上下文"
-                  />
-                  {streaming ? (
-                    <button
-                      type="button"
-                      onClick={() => abortRef.current?.abort()}
-                      className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center hover:opacity-85"
-                      title="停止"
-                    >
-                      <Square className="h-2.5 w-2.5 fill-current" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!input.trim()}
-                      onClick={() => void handleSend()}
-                      className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center disabled:opacity-25 hover:opacity-90"
-                      title="发送"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+                {streaming ? (
+                  <button
+                    type="button"
+                    onClick={() => abortRef.current?.abort()}
+                    className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center hover:opacity-85"
+                    title="停止"
+                  >
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!input.trim()}
+                    onClick={() => void handleSend()}
+                    className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center disabled:opacity-25 hover:opacity-90"
+                    title="发送"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           </div>
         </>
       )}
 
+      {/* TAB 2: Transparent Local Learner Profile & Course Compression */}
+      {subTab === 'profile' && (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-200">《{courseName}》本地学习画像</span>
+            <button
+              type="button"
+              onClick={() => {
+                clearCourseTelemetry(learnerProfile.folderId)
+                onNotify?.(`已清空《${courseName}》的行为统计记录`, 'info')
+              }}
+              className="text-[11px] text-zinc-500 hover:text-rose-400"
+            >
+              清空记录
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
+              <div className="text-[10.5px] text-zinc-500">有效专注</div>
+              <div className="text-sm font-semibold text-zinc-100 mt-0.5">
+                {learnerProfile.totalActiveSeconds > 0
+                  ? formatStudyDuration(learnerProfile.totalActiveSeconds)
+                  : '刚开始'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
+              <div className="text-[10.5px] text-zinc-500">已读进度</div>
+              <div className="text-sm font-semibold text-zinc-100 mt-0.5">
+                {learnerProfile.docsTouched}/{learnerProfile.totalDocs}
+              </div>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
+              <div className="text-[10.5px] text-zinc-500">疑问批注</div>
+              <div className="text-sm font-semibold text-zinc-100 mt-0.5">
+                {learnerProfile.questionAnnotations.length}
+              </div>
+            </div>
+          </div>
+
+          {/* Struggle / Hotspot Pages */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5 space-y-2">
+            <div className="text-[11.5px] font-medium text-zinc-300">高停留 / 卡壳页面</div>
+            {learnerProfile.hotspotPages.length === 0 ? (
+              <p className="text-[11px] text-zinc-500">
+                正常阅读 PDF、划词翻译或回翻页面时，这里会自动记录你的卡壳热点（纯本地存储）。
+              </p>
+            ) : (
+              learnerProfile.hotspotPages.map((h) => (
+                <button
+                  key={`${h.docId}-${h.pageNumber}`}
+                  type="button"
+                  onClick={() =>
+                    void handleSend(
+                      `我在《${courseName}》「${h.docTitle}」第 ${h.pageNumber} 页停留较久（有效 ${formatStudyDuration(h.activeSeconds)}，回翻 ${h.revisits} 次，查词 ${h.lookups} 次），请帮我用直觉讲透这一页并出 1 道自测题。`,
+                    )
+                  }
+                  className="w-full text-left rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2 hover:border-zinc-700 transition-colors"
+                >
+                  <div className="text-xs font-medium text-zinc-200 truncate">
+                    {h.docTitle} · 第 {h.pageNumber} 页
+                  </div>
+                  <div className="text-[10.5px] text-zinc-500 mt-0.5">
+                    停留 {formatStudyDuration(h.activeSeconds)} · 回翻 {h.revisits} 次 · 查词{' '}
+                    {h.lookups} 次
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+
+          {/* Top Lookup Terms */}
+          {learnerProfile.topLookups.length > 0 && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5 space-y-1.5">
+              <div className="text-[11.5px] font-medium text-zinc-300">高频查词 / 听读概念</div>
+              <div className="flex flex-wrap gap-1.5">
+                {learnerProfile.topLookups.map((item) => (
+                  <button
+                    key={item.term}
+                    type="button"
+                    onClick={() =>
+                      void handleSend(
+                        `我在《${courseName}》里多次查到「${item.term}」，请简洁讲清它的含义、几何/学科直觉和常见考法。`,
+                      )
+                    }
+                    className="rounded-md border border-zinc-800 bg-zinc-950/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-blue-500/40 hover:text-blue-200"
+                  >
+                    {item.term} <span className="text-zinc-500">×{item.count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Compressed Course Map */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-zinc-300">
+                <BookOpen className="h-3.5 w-3.5 text-blue-400" />
+                本课压缩知识地图
+              </span>
+              <button
+                type="button"
+                disabled={compressingMap}
+                onClick={() => void handleCompressCourseMap()}
+                className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10.5px] text-blue-300 hover:bg-blue-500/20 disabled:opacity-40"
+              >
+                {compressingMap ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                {compressingMap ? '压缩中...' : 'AI 精炼'}
+              </button>
+            </div>
+            <div
+              className="qs-markdown-preview max-h-56 overflow-y-auto text-[11.5px] leading-relaxed text-zinc-400 space-y-1.5"
+              dangerouslySetInnerHTML={{
+                __html: renderMarkdownWithMath(
+                  learnerProfile.aiCourseMap?.summaryMarkdown || learnerProfile.localCourseDigest,
+                ),
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: History */}
       {subTab === 'history' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-400">学习对话历史 ({sessions.length})</span>
+            <span className="text-xs text-zinc-400">对话历史 ({sessions.length})</span>
             <button
               type="button"
               onClick={handleNewChat}
@@ -761,8 +1037,6 @@ export function StudentAgentDock({
                 onClick={() => {
                   abortRef.current?.abort()
                   setActiveSessionId(s.id)
-                  setSubject(s.subject || activeCourseName || '综合学习')
-                  setMode(s.mode || 'socratic')
                   setSubTab('chat')
                 }}
                 className={`group flex items-center justify-between rounded-xl border px-3 py-2 cursor-pointer transition-colors ${
@@ -774,14 +1048,21 @@ export function StudentAgentDock({
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-zinc-200 truncate">{s.title}</div>
                   <div className="text-[11px] text-zinc-500 mt-0.5">
-                    {s.subject} · {MODE_LABELS[s.mode]?.label || s.mode}
+                    {s.subject} · {s.id.startsWith('byok-') ? '云端直连' : '本地服务'}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={async (e) => {
                     e.stopPropagation()
-                    await agentApi.deleteSession(baseUrl, s.id)
+                    if (s.id.startsWith('byok-')) {
+                      const store = loadLocalByokChats()
+                      store.sessions = store.sessions.filter((x) => x.id !== s.id)
+                      delete store.messagesBySession[s.id]
+                      saveLocalByokChats(store)
+                    } else {
+                      await agentApi.deleteSession(baseUrl, s.id).catch(() => undefined)
+                    }
                     setSessions((prev) => prev.filter((x) => x.id !== s.id))
                     if (activeSessionId === s.id) {
                       setActiveSessionId(null)
@@ -798,76 +1079,53 @@ export function StudentAgentDock({
         </div>
       )}
 
-      {subTab === 'docs' && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-zinc-400 truncate">本地 FTS5 课程知识库</span>
-            <label className="cursor-pointer inline-flex items-center gap-1 rounded-md bg-zinc-100 text-zinc-900 px-2 py-1 text-[11px] font-medium whitespace-nowrap">
-              <Upload className="h-3 w-3" /> 导入文本
-              <input
-                type="file"
-                accept=".md,.txt,.pdf,.docx,.csv,.json"
-                className="hidden"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0]
-                  if (!f) return
-                  try {
-                    const doc = await agentApi.uploadDoc(baseUrl, f)
-                    setDocs((prev) => [doc, ...prev])
-                    onNotify?.(`已导入知识库：${doc.title}`, 'success')
-                  } catch (err) {
-                    onNotify?.(`导入失败：${err instanceof Error ? err.message : '错误'}`, 'error')
-                  } finally {
-                    e.target.value = ''
-                  }
-                }}
-              />
-            </label>
-          </div>
-          {docs.map((d) => {
-            const checked = selectedDocIds.includes(d.id)
-            return (
-              <div
-                key={d.id}
-                className="flex items-start gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-2.5"
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() =>
-                    setSelectedDocIds((prev) =>
-                      prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id],
-                    )
-                  }
-                  className="mt-1 accent-blue-500"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium text-zinc-200 truncate">{d.title}</div>
-                  <div className="text-[11px] text-zinc-500">
-                    {d.chunkCount} 片段 · {(d.charCount / 1000).toFixed(1)}k 字
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await agentApi.deleteDoc(baseUrl, d.id)
-                    setDocs((prev) => prev.filter((x) => x.id !== d.id))
-                  }}
-                  className="text-zinc-500 hover:text-rose-400 p-0.5"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {subTab === 'models' && (
+      {/* TAB 4: Settings (BYOK Cloud Direct + Optional Local Model Service) */}
+      {subTab === 'settings' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5 space-y-1.5">
+          {/* BYOK Cloud Direct Config (works with ZERO Python backend!) */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-zinc-300">Agent 服务地址</span>
+              <span className="text-xs font-medium text-zinc-200">云端开源模型直连（免后端）</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = saveByokConfig(byok)
+                  setByok(saved)
+                  onNotify?.('云端 API 配置已保存', 'success')
+                }}
+                className="rounded-md bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500"
+              >
+                保存
+              </button>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              填入 DeepSeek / 硅基流动 / OpenRouter 等 OpenAI 兼容接口即可在「云端」模式直接使用。
+            </p>
+            <input
+              value={byok.baseUrl}
+              onChange={(e) => setByok((p) => ({ ...p, baseUrl: e.target.value }))}
+              placeholder="Base URL (如 https://api.deepseek.com/v1)"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 outline-none"
+            />
+            <input
+              value={byok.model}
+              onChange={(e) => setByok((p) => ({ ...p, model: e.target.value }))}
+              placeholder="Model (如 deepseek-chat / Qwen/Qwen2.5-72B-Instruct)"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 outline-none"
+            />
+            <input
+              type="password"
+              value={byok.apiKey}
+              onChange={(e) => setByok((p) => ({ ...p, apiKey: e.target.value }))}
+              placeholder="API Key (sk-...)"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 outline-none"
+            />
+          </div>
+
+          {/* Optional Local Backend & Self-Trained Model Status */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-zinc-200">本机增强服务（可选）</span>
               <button
                 type="button"
                 onClick={() => {
@@ -875,12 +1133,9 @@ export function StudentAgentDock({
                   const saved = saveAgentBaseUrl(baseUrlInput)
                   setBaseUrlInput(saved)
                   setBaseUrl(saved)
-                  setActiveSessionId(null)
-                  setMessages([])
                   setDraftModels(null)
-                  setSelectedDocIds([])
                   setTestMap({})
-                  void refreshAll(saved)
+                  void refreshBackend(saved)
                 }}
                 className="inline-flex items-center gap-1 rounded border border-zinc-700 px-1.5 py-0.5 text-[10.5px] text-zinc-300 hover:bg-zinc-800"
               >
@@ -890,182 +1145,98 @@ export function StudentAgentDock({
             <input
               value={baseUrlInput}
               onChange={(e) => setBaseUrlInput(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-200 outline-none"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
             />
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-400">纯语言开源模型池</span>
-            {draftModels && (
-              <button
-                type="button"
-                disabled={savingModels}
-                onClick={() => void handleSaveModels()}
-                className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white"
-              >
-                {savingModels ? '保存中...' : '保存'}
-              </button>
+            <div className="flex items-center justify-between text-[11px] text-zinc-400">
+              <span>状态：{health?.ok ? '已连接本机后端' : '未运行（可用上方云端直连）'}</span>
+              {training?.adapterReady && (
+                <span className="inline-flex items-center gap-1 text-emerald-400">
+                  <CheckCircle2 className="h-3 w-3" /> LoRA 就绪
+                </span>
+              )}
+            </div>
+            {training?.trainingMetrics && lossPoints.length >= 2 && (
+              <div className="pt-1 space-y-1">
+                <div className="text-[10.5px] text-zinc-500">
+                  RTX 4060 微调 Loss: {training.trainingMetrics.initialLoss?.toFixed(2)} →{' '}
+                  <span className="text-emerald-400">
+                    {training.trainingMetrics.finalLoss?.toFixed(2)}
+                  </span>
+                </div>
+                <DarkLossSparkline points={lossPoints} />
+              </div>
             )}
           </div>
 
-          {activeModels.map((m) => (
-            <div
-              key={m.id}
-              className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-2.5 space-y-1.5"
-            >
+          {/* Local Backend Model Pool (only when backend is online) */}
+          {health?.ok && activeModels.length > 0 && (
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-200 truncate">{m.name}</span>
-                <label className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                  <input
-                    type="checkbox"
-                    checked={m.enabled}
-                    onChange={(e) => updateDraftModel(m.id, { enabled: e.target.checked })}
-                    className="accent-blue-500"
-                  />
-                  启用
-                </label>
+                <span className="text-xs text-zinc-400">本机后端模型池路由</span>
+                {draftModels && (
+                  <button
+                    type="button"
+                    disabled={savingModels}
+                    onClick={async () => {
+                      setSavingModels(true)
+                      try {
+                        const res = await agentApi.saveModels(baseUrl, draftModels)
+                        setModels(res.models)
+                        setDraftModels(null)
+                        onNotify?.('后端模型池已更新', 'success')
+                      } finally {
+                        setSavingModels(false)
+                      }
+                    }}
+                    className="rounded-md bg-blue-600 px-2 py-0.5 text-[11px] text-white"
+                  >
+                    {savingModels ? '保存中...' : '保存池配置'}
+                  </button>
+                )}
               </div>
-              <input
-                value={m.baseUrl}
-                onChange={(e) => updateDraftModel(m.id, { baseUrl: e.target.value })}
-                className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
-                placeholder="Base URL"
-              />
-              <input
-                value={m.modelId}
-                onChange={(e) => updateDraftModel(m.id, { modelId: e.target.value })}
-                className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
-                placeholder="Model ID"
-              />
-              <input
-                type="password"
-                value={m.apiKey ?? ''}
-                onChange={(e) => updateDraftModel(m.id, { apiKey: e.target.value })}
-                placeholder={
-                  m.hasApiKey ? `已配置 (${m.apiKeyMasked || '***'})` : 'API Key（本地模型可留空）'
-                }
-                className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
-              />
-              <div className="flex items-center justify-between pt-0.5 text-[10.5px] text-zinc-500">
-                <span className="truncate max-w-[210px]">
-                  {testMap[m.id] || (m.lastLatencyMs ? `最近 ${m.lastLatencyMs}ms` : '未测速')}
-                </span>
-                <button
-                  type="button"
-                  disabled={testingId === m.id}
-                  onClick={async () => {
-                    setTestingId(m.id)
-                    try {
-                      const r = await agentApi.testModel(baseUrl, m.id)
-                      setTestMap((p) => ({
-                        ...p,
-                        [m.id]: r.ok ? `在线 · ${r.latencyMs ?? 0}ms` : `失败: ${r.error || '不可达'}`,
-                      }))
-                    } finally {
-                      setTestingId(null)
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
+              {activeModels.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-2.5 space-y-1.5"
                 >
-                  {testingId === m.id && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                  测速
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {subTab === 'training' && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-400">学生专训闭环（QLoRA + DPO）</span>
-            <button
-              type="button"
-              onClick={() => void refreshAll()}
-              className="inline-flex items-center gap-1 rounded border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
-            >
-              <RefreshCw className="h-3 w-3" /> 刷新
-            </button>
-          </div>
-
-          {training ? (
-            <>
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
-                  <div className="text-[10.5px] text-zinc-500">SFT 样本</div>
-                  <div className="text-base font-semibold text-zinc-100 mt-0.5">
-                    {training.sftSeedCount + training.distilledCount}
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-zinc-200 truncate">{m.name}</span>
+                    <button
+                      type="button"
+                      disabled={testingId === m.id}
+                      onClick={async () => {
+                        setTestingId(m.id)
+                        try {
+                          const r = await agentApi.testModel(baseUrl, m.id)
+                          setTestMap((p) => ({
+                            ...p,
+                            [m.id]: r.ok ? `在线 ${r.latencyMs ?? 0}ms` : r.error || '不可达',
+                          }))
+                        } finally {
+                          setTestingId(null)
+                        }
+                      }}
+                      className="rounded border border-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
+                    >
+                      {testingId === m.id ? '...' : testMap[m.id] || '测速'}
+                    </button>
                   </div>
+                  <input
+                    type="password"
+                    value={m.apiKey ?? ''}
+                    onChange={(e) => {
+                      const base = draftModels ?? models
+                      setDraftModels(
+                        base.map((x) => (x.id === m.id ? { ...x, apiKey: e.target.value } : x)),
+                      )
+                    }}
+                    placeholder={
+                      m.hasApiKey ? `已配置 (${m.apiKeyMasked || '***'})` : '可选 API Key'
+                    }
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
+                  />
                 </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
-                  <div className="text-[10.5px] text-zinc-500">DPO 偏好</div>
-                  <div className="text-base font-semibold text-zinc-100 mt-0.5">
-                    {training.dpoSeedCount}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
-                  <div className="text-[10.5px] text-zinc-500">LoRA 状态</div>
-                  <div className="text-xs font-medium text-emerald-400 mt-1 flex items-center gap-1">
-                    {training.adapterReady ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5" /> 已就绪
-                      </>
-                    ) : (
-                      <span className="text-zinc-500">待训练</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {training.trainingMetrics && (
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-zinc-200 shrink-0">RTX 4060 微调</span>
-                    <span className="text-[10.5px] font-mono text-zinc-500 truncate">
-                      {training.trainingMetrics.hardware}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-zinc-400">
-                    Loss: {training.trainingMetrics.initialLoss?.toFixed(3)} →{' '}
-                    <span className="text-emerald-400 font-semibold">
-                      {training.trainingMetrics.finalLoss?.toFixed(3)}
-                    </span>{' '}
-                    ({training.trainingMetrics.totalSteps} steps)
-                  </div>
-                  {lossPoints.length >= 2 && <DarkLossSparkline points={lossPoints} />}
-                </div>
-              )}
-
-              {training.evalReport?.summary && (
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
-                  <div className="text-xs font-medium text-zinc-200">Base vs Student-LoRA</div>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-lg border border-zinc-800 p-2">
-                      <div className="text-[10.5px] text-zinc-500">教学结构分</div>
-                      <div className="font-mono mt-0.5 text-zinc-200">
-                        {training.evalReport.summary.baseAvgScore.toFixed(1)} →{' '}
-                        <span className="text-blue-400 font-semibold">
-                          {training.evalReport.summary.tunedAvgScore.toFixed(1)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-zinc-800 p-2">
-                      <div className="text-[10.5px] text-zinc-500">苏格拉底率</div>
-                      <div className="font-mono mt-0.5 text-zinc-200">
-                        {Math.round(training.evalReport.summary.baseSocraticRate * 100)}% →{' '}
-                        <span className="text-emerald-400 font-semibold">
-                          {Math.round(training.evalReport.summary.tunedSocraticRate * 100)}%
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="rounded-xl border border-dashed border-zinc-800 p-5 text-center text-xs text-zinc-500">
-              未连接到本地 Agent 服务 ({baseUrl})
+              ))}
             </div>
           )}
         </div>
@@ -1146,8 +1317,8 @@ function CompactTracePill({
 
 function DarkLossSparkline({ points }: { points: Array<{ step: number; loss: number }> }) {
   const w = 300
-  const h = 72
-  const pad = 8
+  const h = 56
+  const pad = 6
   const vals = points.map((p) => p.loss)
   const minV = Math.min(...vals)
   const maxV = Math.max(...vals)
@@ -1162,7 +1333,7 @@ function DarkLossSparkline({ points }: { points: Array<{ step: number; loss: num
     .join(' ')
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[72px]">
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[56px]">
       <polyline
         fill="none"
         stroke="#60a5fa"

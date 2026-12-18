@@ -875,7 +875,8 @@ export function App() {
 
   const currentOpenDoc =
     activeView.type === 'doc' ? (documents.find((d) => d.id === activeView.docId) ?? null) : null
-  const currentCourseContextName = getFolderName(currentOpenDoc?.folderId || activeFolderId)
+  const currentActiveFolder =
+    folders.find((f) => f.id === (currentOpenDoc?.folderId || activeFolderId)) ?? null
 
   void docOverrides
 
@@ -924,8 +925,12 @@ export function App() {
               allowPin={false}
               onTogglePin={() => setAgentDockPinned((p) => !p)}
               onClose={() => setAgentDockOpen(false)}
-              activeCourseName={currentCourseContextName}
+              activeFolder={currentActiveFolder}
+              documents={documents}
+              notes={courseNotes}
+              annotationsMap={annotationsMap}
               activeDoc={null}
+              qsSettings={settings}
               onNotify={notify}
             />
           </Suspense>
@@ -1192,8 +1197,12 @@ export function App() {
             pinned={agentDockPinned}
             onTogglePin={() => setAgentDockPinned((p) => !p)}
             onClose={() => setAgentDockOpen(false)}
-            activeCourseName={currentCourseContextName}
+            activeFolder={currentActiveFolder}
+            documents={documents}
+            notes={courseNotes}
+            annotationsMap={annotationsMap}
             activeDoc={currentOpenDoc}
+            qsSettings={settings}
             onNotify={notify}
           />
         </Suspense>
