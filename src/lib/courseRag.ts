@@ -8,7 +8,7 @@
  *   4. Page/Source Diversity Deduplication (MMR-lite) + Grounded Citation Formatting
  */
 
-import type { CourseNote, DocumentAnnotation, DocumentItem } from '../types'
+import type { CourseNote, DocumentAnnotation, DocumentItem, GlossaryEntry } from '../types'
 
 export interface RagChunk {
   id: string
@@ -18,6 +18,8 @@ export interface RagChunk {
   pageNumber?: number
   citationLabel: string
   text: string
+  /** Small-to-Big parent window fed to the LLM so formulas/theorems are not cut off */
+  parentText: string
   tokens: string[]
   tokenFreq: Map<string, number>
 }
@@ -84,6 +86,107 @@ const STOPWORDS = new Set([
 
 const CHUNK_TARGET_CHARS = 440
 const CHUNK_OVERLAP_CHARS = 80
+const PARENT_CONTEXT_CHARS = 780
+
+/**
+ * High-signal bidirectional STEM lexicon for Cross-Lingual Query Expansion:
+ * allows Chinese queries ("特征值", "正交投影", "贝叶斯") to hit English PDF textbooks accurately.
+ */
+const BILINGUAL_ACADEMIC_LEXICON: Array<[string, string]> = [
+  ['特征值', 'eigenvalue eigenvalues'],
+  ['特征向量', 'eigenvector eigenvectors'],
+  ['特征多项式', 'characteristic polynomial'],
+  ['对角化', 'diagonalizable diagonalization diagonal'],
+  ['正交', 'orthogonal orthonormal orthogonality'],
+  ['内积', 'inner product dot product'],
+  ['投影', 'projection orthogonal projection'],
+  ['施密特', 'gram schmidt'],
+  ['谱定理', 'spectral theorem symmetric'],
+  ['正定', 'positive definite semidefinite'],
+  ['奇异值', 'singular value svd'],
+  ['向量空间', 'vector space subspace'],
+  ['线性无关', 'linearly independent independence'],
+  ['线性相关', 'linearly dependent'],
+  ['线性变换', 'linear transformation linear map'],
+  ['线性映射', 'linear map linear transformation'],
+  ['零空间', 'null space kernel'],
+  ['列空间', 'column space range'],
+  ['基', 'basis bases'],
+  ['维数', 'dimension dim'],
+  ['秩', 'rank'],
+  ['行列式', 'determinant det'],
+  ['逆矩阵', 'inverse invertible'],
+  ['可逆', 'invertible nonsingular inverse'],
+  ['转置', 'transpose'],
+  ['矩阵', 'matrix matrices'],
+  ['高斯消元', 'gaussian elimination row reduction rref'],
+  ['最小二乘', 'least squares'],
+  ['条件概率', 'conditional probability'],
+  ['贝叶斯', 'bayes bayesian posterior'],
+  ['随机变量', 'random variable'],
+  ['期望', 'expectation expected value mean'],
+  ['方差', 'variance standard deviation'],
+  ['协方差', 'covariance correlation'],
+  ['正态分布', 'normal distribution gaussian'],
+  ['泊松分布', 'poisson distribution'],
+  ['二项分布', 'binomial distribution'],
+  ['大数定律', 'law of large numbers'],
+  ['中心极限定理', 'central limit theorem'],
+  ['极大似然', 'maximum likelihood mle'],
+  ['假设检验', 'hypothesis testing p-value'],
+  ['极限', 'limit'],
+  ['连续', 'continuous continuity'],
+  ['导数', 'derivative differentiation'],
+  ['偏导', 'partial derivative'],
+  ['梯度', 'gradient'],
+  ['积分', 'integral integration'],
+  ['泰勒', 'taylor series expansion'],
+  ['级数', 'series convergence'],
+  ['收敛', 'converge convergence'],
+  ['微分方程', 'differential equation ode'],
+  ['反向传播', 'backpropagation backprop'],
+  ['梯度下降', 'gradient descent'],
+  ['损失函数', 'loss function objective'],
+  ['过拟合', 'overfitting regularization'],
+  ['交叉熵', 'cross entropy'],
+  ['注意力', 'attention self-attention transformer'],
+  ['主成分', 'pca principal component'],
+  ['支持向量机', 'svm support vector'],
+  ['动态规划', 'dynamic programming dp'],
+  ['复杂度', 'complexity big-o'],
+  ['递归', 'recursion recursive'],
+  ['二叉树', 'binary tree'],
+  ['哈希', 'hash table hashing'],
+  ['最短路径', 'shortest path dijkstra'],
+]
+
+export function expandBilingualQuery(query: string, glossary?: GlossaryEntry[]): string {
+  const lower = query.toLowerCase()
+  const extras: string[] = []
+
+  for (const [zh, en] of BILINGUAL_ACADEMIC_LEXICON) {
+    if (query.includes(zh)) {
+      extras.push(en)
+    } else {
+      const enTerms = en.split(/\s+/)
+      if (enTerms.some((t) => t.length >= 4 && lower.includes(t))) {
+        extras.push(zh)
+      }
+    }
+  }
+
+  if (glossary && glossary.length > 0) {
+    for (const g of glossary) {
+      const term = g.term?.trim()
+      const trans = g.translation?.trim()
+      if (!term || !trans) continue
+      if (lower.includes(term.toLowerCase())) extras.push(trans)
+      else if (lower.includes(trans.toLowerCase())) extras.push(term)
+    }
+  }
+
+  return extras.length > 0 ? `${query} ${extras.join(' ')}` : query
+}
 
 /**
  * Bilingual + Math-aware tokenizer:
@@ -176,6 +279,7 @@ function makeChunk(
   title: string,
   citationLabel: string,
   text: string,
+  parentText: string,
   docId?: string,
   pageNumber?: number,
 ): RagChunk {
@@ -189,9 +293,17 @@ function makeChunk(
     pageNumber,
     citationLabel,
     text,
+    parentText,
     tokens,
     tokenFreq: buildFreqMap(tokens),
   }
+}
+
+function buildParentWindow(pieces: string[], idx: number): string {
+  const prev = idx > 0 ? pieces[idx - 1].slice(-180) : ''
+  const curr = pieces[idx] || ''
+  const next = idx + 1 < pieces.length ? pieces[idx + 1].slice(0, 180) : ''
+  return [prev, curr, next].filter(Boolean).join('\n').slice(0, PARENT_CONTEXT_CHARS)
 }
 
 export function buildCourseChunks(params: {
@@ -229,6 +341,7 @@ export function buildCourseChunks(params: {
               doc.title,
               `${doc.title} · P${p}`,
               piece,
+              buildParentWindow(pieces, idx),
               doc.id,
               p,
             ),
@@ -246,6 +359,7 @@ export function buildCourseChunks(params: {
             doc.title,
             `${doc.title} · 片段 ${idx + 1}`,
             piece,
+            buildParentWindow(pieces, idx),
             doc.id,
           ),
         )
@@ -265,6 +379,7 @@ export function buildCourseChunks(params: {
           doc.title,
           `${doc.title} · P${ann.pageNumber} 批注`,
           combined.slice(0, 500),
+          combined.slice(0, PARENT_CONTEXT_CHARS),
           doc.id,
           ann.pageNumber,
         ),
@@ -288,6 +403,7 @@ export function buildCourseChunks(params: {
           note.title,
           `课程笔记 · ${note.title}`,
           piece,
+          buildParentWindow(pieces, idx),
         ),
       )
     })
@@ -305,13 +421,16 @@ export function retrieveCourseContext(params: {
   documents: DocumentItem[]
   notes: CourseNote[]
   annotationsMap: Record<string, DocumentAnnotation[]>
+  glossary?: GlossaryEntry[]
   activeDocId?: string | null
   topK?: number
 }): CourseRagResult {
   const t0 = performance.now()
-  const { query, folderId, documents, notes, annotationsMap, activeDocId, topK = 4 } = params
+  const { query, folderId, documents, notes, annotationsMap, glossary, activeDocId, topK = 4 } =
+    params
 
-  const queryTokens = Array.from(new Set(tokenizeForRag(query)))
+  const expandedQuery = expandBilingualQuery(query, glossary)
+  const queryTokens = Array.from(new Set(tokenizeForRag(expandedQuery)))
   if (queryTokens.length === 0) {
     return { hits: [], totalChunksSearched: 0, totalSourcesIndexed: 0, elapsedMs: 0 }
   }
@@ -412,8 +531,9 @@ export function retrieveCourseContext(params: {
 
 export function formatRagPromptContext(result: CourseRagResult): string {
   if (result.hits.length === 0) return ''
+  // Small-to-Big: retrieve on sharp child chunks, feed expanded parent window to the LLM
   const blocks = result.hits.map(
-    (h, i) => `[${i + 1}] 出处：${h.chunk.citationLabel}\n${h.chunk.text.slice(0, 420)}`,
+    (h, i) => `[${i + 1}] 出处：${h.chunk.citationLabel}\n${h.chunk.parentText.slice(0, 680)}`,
   )
   return (
     '【从当前课程本地资料检索到的相关原文（回答时优先依据这些内容，并在关键处用 [出处] 标注来源，勿编造原文）】\n' +

@@ -379,6 +379,7 @@ export function StudentAgentDock({
       documents,
       notes,
       annotationsMap,
+      glossary: activeFolder?.glossary,
       activeDocId: activeDoc?.id,
       topK: 4,
     })
