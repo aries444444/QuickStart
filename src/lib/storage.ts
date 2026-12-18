@@ -90,7 +90,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   targetLang: 'zh-CN',
   aiApiBaseUrl: 'https://api.openai.com/v1',
   aiApiKey: '',
-  aiModel: 'gpt-4o-mini',
+  aiModel: 'gpt-5.4-mini',
   ocrLanguage: 'eng+chi_sim',
 }
 

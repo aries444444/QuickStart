@@ -1115,7 +1115,7 @@ export function StudentAgentDock({
           {/* BYOK Cloud Direct Config (works with ZERO Python backend!) */}
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-200">云端开源模型直连（免后端）</span>
+              <span className="text-xs font-medium text-zinc-200">云端 API</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1140,7 +1140,7 @@ export function StudentAgentDock({
           {/* Optional Local Backend & Self-Trained Model Status */}
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-200">本机增强服务（可选）</span>
+              <span className="text-xs font-medium text-zinc-200">本地服务</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1163,7 +1163,7 @@ export function StudentAgentDock({
               className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
             />
             <div className="flex items-center justify-between text-[11px] text-zinc-400">
-              <span>状态：{health?.ok ? '已连接本机后端' : '未运行（可用上方云端直连）'}</span>
+              <span>状态：{health?.ok ? '已连接' : '未连接'}</span>
               {training?.adapterReady && (
                 <span className="inline-flex items-center gap-1 text-emerald-400">
                   <CheckCircle2 className="h-3 w-3" /> LoRA 就绪

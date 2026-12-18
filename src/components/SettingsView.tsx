@@ -201,9 +201,9 @@ export function SettingsView({
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-zinc-600"
                   >
                     <option value="backend">本地离线服务</option>
-                    <option value="free-google">Google 翻译 (免 Key)</option>
-                    <option value="free-mymemory">MyMemory (免 Key)</option>
-                    <option value="openai-compatible">自定义 OpenAI 兼容 API</option>
+                    <option value="free-google">Google 翻译</option>
+                    <option value="free-mymemory">MyMemory</option>
+                    <option value="openai-compatible">模型 API</option>
                   </select>
                 </div>
 
@@ -244,9 +244,7 @@ export function SettingsView({
               </div>
 
               <div className="space-y-3 border-t border-zinc-800/80 pt-4">
-                <p className="text-xs font-medium text-zinc-300">
-                  云端 / 自定义模型 API（供 AI 导师与划词翻译共用）
-                </p>
+                <p className="text-xs font-medium text-zinc-300">模型 API</p>
                 <AiModelConfigFields
                   baseUrl={settings.aiApiBaseUrl}
                   model={settings.aiModel}

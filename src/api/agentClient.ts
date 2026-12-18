@@ -147,7 +147,7 @@ export function loadByokConfig(qsSettings?: AppSettings): ByokConfig {
         return {
           baseUrl: (parsed.baseUrl || 'https://api.deepseek.com/v1').trim(),
           apiKey: (parsed.apiKey || '').trim(),
-          model: (parsed.model || 'deepseek-chat').trim(),
+          model: (parsed.model || 'deepseek-flash').trim(),
         }
       }
     }
@@ -159,13 +159,13 @@ export function loadByokConfig(qsSettings?: AppSettings): ByokConfig {
     return {
       baseUrl: (qsSettings.aiApiBaseUrl || 'https://api.deepseek.com/v1').trim(),
       apiKey: qsSettings.aiApiKey.trim(),
-      model: (qsSettings.aiModel || 'deepseek-chat').trim(),
+      model: (qsSettings.aiModel || 'deepseek-flash').trim(),
     }
   }
   return {
     baseUrl: 'https://api.deepseek.com/v1',
     apiKey: '',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
   }
 }
 
@@ -173,7 +173,7 @@ export function saveByokConfig(cfg: ByokConfig): ByokConfig {
   const clean: ByokConfig = {
     baseUrl: (cfg.baseUrl || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, ''),
     apiKey: (cfg.apiKey || '').trim(),
-    model: (cfg.model || 'deepseek-chat').trim(),
+    model: (cfg.model || 'deepseek-flash').trim(),
   }
   try {
     localStorage.setItem(BYOK_KEY, JSON.stringify(clean))

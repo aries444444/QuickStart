@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import {
   AI_PROVIDER_PRESETS,
   CUSTOM_MODEL_ID,
   CUSTOM_PROVIDER_ID,
   detectProviderPresetId,
+  fetchProviderModels,
   getProviderPreset,
 } from '../lib/modelPresets'
 
@@ -27,6 +29,9 @@ export function AiModelConfigFields({
     () => detectedProviderId === CUSTOM_PROVIDER_ID,
   )
   const [forceCustomModel, setForceCustomModel] = useState(false)
+  const [fetchedModelsMap, setFetchedModelsMap] = useState<Record<string, string[]>>({})
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [fetchHint, setFetchHint] = useState<string>('')
 
   const activeProviderId =
     forceCustomProvider || detectedProviderId === CUSTOM_PROVIDER_ID
@@ -34,9 +39,31 @@ export function AiModelConfigFields({
       : detectedProviderId
   const activePreset = getProviderPreset(activeProviderId)
 
-  const modelMatchesPreset = Boolean(activePreset?.models.some((m) => m.id === model.trim()))
+  const cacheKey = baseUrl.trim().replace(/\/+$/, '').toLowerCase()
+  const remoteModels = fetchedModelsMap[cacheKey]
+  const modelOptions = remoteModels?.length ? remoteModels : (activePreset?.models ?? [])
+
+  const modelMatchesList = modelOptions.includes(model.trim())
   const showCustomModelInput =
-    activeProviderId === CUSTOM_PROVIDER_ID || forceCustomModel || !modelMatchesPreset
+    modelOptions.length === 0 || forceCustomModel || !modelMatchesList
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true)
+    setFetchHint('')
+    try {
+      const list = await fetchProviderModels(baseUrl, apiKey)
+      setFetchedModelsMap((prev) => ({ ...prev, [cacheKey]: list }))
+      setForceCustomModel(false)
+      if (!list.includes(model.trim()) && list[0]) {
+        onChange({ model: list[0] })
+      }
+      setFetchHint(`已同步 ${list.length} 个可用模型`)
+    } catch (err) {
+      setFetchHint(err instanceof Error ? `拉取失败：${err.message}` : '拉取失败')
+    } finally {
+      setFetchingModels(false)
+    }
+  }
 
   const selectCls = compact
     ? 'w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-zinc-600'
@@ -53,13 +80,14 @@ export function AiModelConfigFields({
   return (
     <div className={compact ? 'space-y-2' : 'space-y-3'}>
       <div className={compact ? 'space-y-2' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
-        {/* Provider / Base URL Preset Dropdown */}
+        {/* Provider Preset Dropdown */}
         <div>
-          <label className={labelCls}>模型平台</label>
+          <label className={labelCls}>服务商</label>
           <select
             value={activeProviderId}
             onChange={(e) => {
               const nextId = e.target.value
+              setFetchHint('')
               if (nextId === CUSTOM_PROVIDER_ID) {
                 setForceCustomProvider(true)
                 return
@@ -70,7 +98,7 @@ export function AiModelConfigFields({
               setForceCustomModel(false)
               onChange({
                 baseUrl: preset.baseUrl,
-                model: preset.models[0]?.id ?? model,
+                model: preset.models[0] ?? model,
               })
             }}
             className={selectCls}
@@ -80,14 +108,26 @@ export function AiModelConfigFields({
                 {p.label}
               </option>
             ))}
-            <option value={CUSTOM_PROVIDER_ID}>自定义 (Custom URL)...</option>
+            <option value={CUSTOM_PROVIDER_ID}>自定义</option>
           </select>
         </div>
 
-        {/* Model Preset Dropdown (when using a built-in provider) */}
-        {activePreset && (
+        {/* Model Dropdown + Live /models Fetch */}
+        {modelOptions.length > 0 && (
           <div>
-            <label className={labelCls}>模型名称</label>
+            <div className="flex items-center justify-between">
+              <label className={labelCls}>模型</label>
+              <button
+                type="button"
+                disabled={fetchingModels || !baseUrl.trim()}
+                onClick={() => void handleFetchModels()}
+                className="mb-1 inline-flex items-center gap-1 text-[10.5px] text-zinc-400 transition hover:text-zinc-200 disabled:opacity-35"
+                title="从当前接口拉取实时可用模型列表"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                拉取列表
+              </button>
+            </div>
             <select
               value={showCustomModelInput ? CUSTOM_MODEL_ID : model.trim()}
               onChange={(e) => {
@@ -99,24 +139,24 @@ export function AiModelConfigFields({
                 setForceCustomModel(false)
                 onChange({ model: val })
               }}
-              className={selectCls}
+              className={`${selectCls} font-mono`}
             >
-              {activePreset.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
+              {modelOptions.map((id) => (
+                <option key={id} value={id}>
+                  {id}
                 </option>
               ))}
-              <option value={CUSTOM_MODEL_ID}>自定义模型名...</option>
+              <option value={CUSTOM_MODEL_ID}>自定义</option>
             </select>
           </div>
         )}
       </div>
 
-      {/* Custom Base URL input (only shown when Custom provider is selected) */}
+      {/* Custom Base URL (when Custom provider is selected) */}
       {activeProviderId === CUSTOM_PROVIDER_ID && (
         <div className={compact ? 'space-y-2' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
           <div>
-            <label className={labelCls}>自定义 Base URL</label>
+            <label className={labelCls}>Base URL</label>
             <input
               value={baseUrl}
               onChange={(e) => onChange({ baseUrl: e.target.value })}
@@ -124,35 +164,50 @@ export function AiModelConfigFields({
               className={inputCls}
             />
           </div>
-          <div>
-            <label className={labelCls}>自定义模型名</label>
-            <input
-              value={model}
-              onChange={(e) => onChange({ model: e.target.value })}
-              placeholder="如 gpt-4o-mini / gemini-2.5-flash"
-              className={inputCls}
-            />
-          </div>
+          {modelOptions.length === 0 && (
+            <div>
+              <div className="flex items-center justify-between">
+                <label className={labelCls}>模型</label>
+                <button
+                  type="button"
+                  disabled={fetchingModels || !baseUrl.trim()}
+                  onClick={() => void handleFetchModels()}
+                  className="mb-1 inline-flex items-center gap-1 text-[10.5px] text-zinc-400 transition hover:text-zinc-200 disabled:opacity-35"
+                  title="从当前接口拉取实时可用模型列表"
+                >
+                  <RefreshCw className={`h-2.5 w-2.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                  拉取列表
+                </button>
+              </div>
+              <input
+                value={model}
+                onChange={(e) => onChange({ model: e.target.value })}
+                placeholder="输入模型 ID"
+                className={inputCls}
+              />
+            </div>
+          )}
         </div>
       )}
 
-      {/* Custom Model input (when built-in provider is chosen, but user picked Custom Model) */}
-      {activePreset && showCustomModelInput && (
+      {/* Custom Model ID Input (when list exists and user picked Custom) */}
+      {modelOptions.length > 0 && showCustomModelInput && (
         <div>
-          <label className={labelCls}>自定义模型名</label>
+          <label className={labelCls}>模型 ID</label>
           <input
             value={model}
             onChange={(e) => onChange({ model: e.target.value })}
-            placeholder="输入该平台支持的模型 ID"
+            placeholder="输入完整模型 ID"
             className={inputCls}
           />
         </div>
       )}
 
-      {/* Subtle Base URL indicator for built-in presets */}
-      {activePreset && (
-        <div className="truncate font-mono text-[10.5px] text-zinc-500">
-          接口地址：{activePreset.baseUrl}
+      {/* Subtle Base URL & Fetch Feedback */}
+      {(activePreset || fetchHint) && (
+        <div className="flex items-center justify-between gap-2 text-[10.5px] text-zinc-500">
+          {activePreset && <span className="truncate font-mono">{activePreset.baseUrl}</span>}
+          {fetchHint && <span className="shrink-0 text-zinc-400">{fetchHint}</span>}
         </div>
       )}
 
@@ -163,7 +218,7 @@ export function AiModelConfigFields({
           type="password"
           value={apiKey}
           onChange={(e) => onChange({ apiKey: e.target.value })}
-          placeholder={activePreset?.apiKeyPlaceholder || 'API Key (sk-...)'}
+          placeholder={activePreset?.apiKeyPlaceholder || 'sk-...'}
           className={inputCls}
         />
       </div>
