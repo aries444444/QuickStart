@@ -157,12 +157,14 @@ export function App() {
     setFloatingPadOpen(true)
   }, [])
 
-  // Global Alt+N (Quick-Note) & Alt+A (AI Tutor Dock) hotkeys + clear stuck file-drag overlay
+  // Global Alt+N (Quick-Note when reading a document) & Alt+A (AI Tutor Dock) hotkeys
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-        toggleFloatingPad()
+        if (activeView.type === 'doc' || floatingPadOpen) {
+          e.preventDefault()
+          toggleFloatingPad()
+        }
       } else if (
         e.altKey &&
         !e.ctrlKey &&
@@ -187,7 +189,7 @@ export function App() {
       window.removeEventListener('dragend', clearDrag)
       window.removeEventListener('drop', clearDrag)
     }
-  }, [toggleFloatingPad, toggleAgentDock])
+  }, [activeView.type, floatingPadOpen, toggleFloatingPad, toggleAgentDock])
 
   const [folders, setFolders] = useState<CourseFolder[]>(() => {
     const saved = loadFolders()
@@ -1007,34 +1009,12 @@ export function App() {
           documents={documents}
           notes={courseNotes}
           annotationsMap={annotationsMap}
-          backendHealth={backendHealth}
-          floatingPadOpen={floatingPadOpen}
-          onToggleFloatingPad={toggleFloatingPad}
           onEnterModule={handleEnterModule}
           onOpenFolderDirect={(folderId) => {
             setActiveFolderId(folderId)
             setActiveView({ type: 'library' })
           }}
         />
-        {floatingPadOpen && (
-          <Suspense fallback={null}>
-            <FloatingNotePad
-              open={floatingPadOpen}
-              settings={settings}
-              folders={folders}
-              activeFolderId={activeFolderId}
-              notes={courseNotes}
-              selectedNoteId={floatingNoteId}
-              initialTab={floatingPadTab}
-              onSelectNote={setFloatingNoteId}
-              onCreateNote={handleCreateNote}
-              onUpdateNote={handleUpdateNote}
-              onDeleteNote={(id) => handleDeleteNotes([id])}
-              onClose={() => setFloatingPadOpen(false)}
-              onNotify={notify}
-            />
-          </Suspense>
-        )}
         {agentDockOpen && (
           <Suspense fallback={null}>
             <StudentAgentDock
@@ -1185,18 +1165,20 @@ export function App() {
             <span className="hidden sm:inline">AI 导师</span>
           </button>
 
-          <button
-            onClick={toggleFloatingPad}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
-              floatingPadOpen
-                ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
-                : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
-            }`}
-            title="打开/关闭随手记浮窗 (Alt+N)"
-          >
-            <StickyNote className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden sm:inline">随手记</span>
-          </button>
+          {activeView.type === 'doc' && (
+            <button
+              onClick={toggleFloatingPad}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                floatingPadOpen
+                  ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                  : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+              }`}
+              title="打开/关闭随手记浮窗 (Alt+N)"
+            >
+              <StickyNote className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden sm:inline">随手记</span>
+            </button>
+          )}
 
           <button
             onClick={() => setActiveView({ type: 'manual' })}
@@ -1218,11 +1200,6 @@ export function App() {
                 : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
             }`}
           >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                backendHealth.online ? 'bg-emerald-400' : 'bg-zinc-500'
-              }`}
-            />
             <Settings className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">设置</span>
           </button>

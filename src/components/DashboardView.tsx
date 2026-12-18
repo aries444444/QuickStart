@@ -9,12 +9,10 @@ import {
   Network,
   NotebookPen,
   Settings,
-  StickyNote,
 } from 'lucide-react'
 import { getDesktopBridge } from '../lib/export'
 import { PORTAL_MODULES, type PortalModuleDefinition } from '../services/modules'
 import type {
-  BackendHealth,
   CourseFolder,
   CourseNote,
   DocumentAnnotation,
@@ -26,9 +24,6 @@ interface DashboardViewProps {
   documents: DocumentItem[]
   notes: CourseNote[]
   annotationsMap: Record<string, DocumentAnnotation[]>
-  backendHealth: BackendHealth
-  floatingPadOpen: boolean
-  onToggleFloatingPad: () => void
   onEnterModule: (moduleId: string) => void
   onOpenFolderDirect: (folderId: string) => void
 }
@@ -57,9 +52,6 @@ export function DashboardView({
   documents,
   notes,
   annotationsMap,
-  backendHealth,
-  floatingPadOpen,
-  onToggleFloatingPad,
   onEnterModule,
   onOpenFolderDirect,
 }: DashboardViewProps) {
@@ -98,33 +90,6 @@ export function DashboardView({
             <LayoutDashboard className="h-3.5 w-3.5" />
             Dashboard
           </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={onToggleFloatingPad}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-              floatingPadOpen
-                ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
-                : 'border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
-            }`}
-            title="打开/关闭随手记浮窗 (Alt+N)"
-          >
-            <StickyNote className="h-3.5 w-3.5 text-amber-300" />
-            <span>随手记</span>
-          </button>
-
-          <button
-            onClick={() => onEnterModule('settings')}
-            className="inline-flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                backendHealth.online ? 'bg-emerald-400' : 'bg-zinc-500'
-              }`}
-            />
-            <span>{backendHealth.online ? '本地后端在线' : '本地模式'}</span>
-          </button>
         </div>
       </header>
 
