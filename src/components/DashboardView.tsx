@@ -59,7 +59,9 @@ export function DashboardView({
     (sum, list) => sum + list.length,
     0,
   )
-  const coreModules = PORTAL_MODULES.filter((m) => m.status === 'active')
+  const secondaryModules = PORTAL_MODULES.filter(
+    (m) => m.status === 'active' && m.id !== 'library',
+  )
 
   const stats = [
     { label: '课程文件夹', value: folders.length, icon: FolderOpen },
@@ -95,16 +97,9 @@ export function DashboardView({
 
       {/* Main Dashboard Grid */}
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-8 px-6 py-10">
-        {/* Top Welcome + Primary Action */}
-        <section className="flex flex-col justify-between gap-4 border-b border-zinc-800/80 pb-7 sm:flex-row sm:items-end">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">
-              Workspace Dashboard
-            </p>
-            <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-zinc-50">
-              QuickStart
-            </h1>
-          </div>
+        {/* Top Welcome + Primary QuickStart CTA */}
+        <section className="flex flex-col justify-between gap-4 border-b border-zinc-800/80 pb-6 sm:flex-row sm:items-center">
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">QuickStart</h1>
 
           <button
             onClick={() => onEnterModule('library')}
@@ -135,10 +130,10 @@ export function DashboardView({
           })}
         </section>
 
-        {/* Core Navigation Cards (quiet, self-explanatory, no redundant taglines) */}
+        {/* Secondary Navigation Cards (Manual & Settings; primary Library entry is "开始学习") */}
         <section>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {coreModules.map((mod) => (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {secondaryModules.map((mod) => (
               <button
                 key={mod.id}
                 onClick={() => onEnterModule(mod.id)}
@@ -159,24 +154,14 @@ export function DashboardView({
 
         {/* Course Quick Access */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-              课程目录
-            </h2>
-            <button
-              onClick={() => onEnterModule('library')}
-              className="text-xs text-zinc-400 hover:text-zinc-200"
-            >
-              进入管理 →
-            </button>
-          </div>
+          <h2 className="text-xs font-medium text-zinc-500">课程目录</h2>
 
           {folders.length === 0 ? (
             <button
               onClick={() => onEnterModule('library')}
               className="flex w-full items-center justify-between rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40 px-4 py-5 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
             >
-              <span>暂无课程，点击进入「学习笔记」创建</span>
+              <span>暂无课程，点击「开始学习」创建</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           ) : (
