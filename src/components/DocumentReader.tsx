@@ -809,7 +809,7 @@ export function DocumentReader({
           activeDoc.folderId,
           activeDoc.id,
           activeDoc.title,
-          pageNumber,
+          latestReadingRef.current.pageNumber || pageNumber,
           cleaned,
           'translate',
         )

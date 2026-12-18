@@ -692,8 +692,8 @@ export function StudentAgentDock({
                           onClick={() => void handleSend(sug.prompt)}
                           className="w-full text-left pr-5"
                         >
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-300">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="shrink-0 whitespace-nowrap rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-300">
                               {sug.tag}
                             </span>
                             <span className="text-[12.5px] font-medium text-zinc-200 truncate">

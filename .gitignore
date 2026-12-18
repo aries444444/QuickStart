@@ -29,3 +29,6 @@ QuickStart.exe
 
 # Local personal course PDFs (kept locally, excluded from public repo)
 public/pdfs/
+
+# Local student-agent backend, trained LoRA weights & personal course DBs (kept local only)
+student-agent/
