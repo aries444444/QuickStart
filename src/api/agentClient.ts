@@ -67,35 +67,6 @@ export interface AgentHealth {
   version: string
   activeModels: number
   localLoraReady: boolean
-  gpuInfo?: string
-}
-
-export interface AgentTrainingStatus {
-  sftSeedCount: number
-  dpoSeedCount: number
-  distilledCount: number
-  adapterReady: boolean
-  adapterPath: string | null
-  localLoraOnline: boolean
-  trainingMetrics: {
-    baseModel?: string
-    hardware?: string
-    totalSteps?: number
-    durationSec?: number
-    initialLoss?: number
-    finalLoss?: number
-    lossHistory?: Array<{ step: number; loss: number }>
-  } | null
-  evalReport: {
-    summary?: {
-      baseAvgScore: number
-      tunedAvgScore: number
-      delta: number
-      baseSocraticRate: number
-      tunedSocraticRate: number
-      casesCount: number
-    }
-  } | null
 }
 
 const DEFAULT_AGENT_BASE = 'http://127.0.0.1:8765'
@@ -246,19 +217,6 @@ export const agentApi = {
       `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
     ),
   listModels: (base: string) => req<{ models: AgentModelEntry[] }>(base, '/api/models'),
-  saveModels: (base: string, models: AgentModelEntry[]) =>
-    req<{ models: AgentModelEntry[] }>(base, '/api/models', {
-      method: 'PUT',
-      body: JSON.stringify({ models }),
-    }),
-  testModel: (base: string, id: string) =>
-    req<{ ok: boolean; latencyMs?: number; preview?: string; error?: string }>(
-      base,
-      `/api/models/${encodeURIComponent(id)}/test`,
-      { method: 'POST' },
-    ),
-  listDocs: (base: string) => req<{ docs: AgentDoc[] }>(base, '/api/docs'),
-  trainingStatus: (base: string) => req<AgentTrainingStatus>(base, '/api/training/status'),
 }
 
 export interface AgentStreamCallbacks {
@@ -374,8 +332,8 @@ export async function streamByokCloudChat(
   callbacks.onRoute?.({
     modelId: cfg.model,
     modelName: cfg.model,
-    provider: '云端直连 (BYOK)',
-    reason: '按学生学习画像自适应回答',
+    provider: '云端',
+    reason: '',
     taskType: 'adaptive',
   })
 

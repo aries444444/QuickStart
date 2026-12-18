@@ -106,16 +106,30 @@ export function saveChatArchive(store: ChatArchiveStore): void {
   try {
     localStorage.setItem(ARCHIVE_KEY, JSON.stringify(next))
   } catch {
-    // Quota fallback: prune oldest non-pinned non-active messages and retry
+    // Quota fallback: remove oldest non-pinned non-active conversations cleanly (both metadata + body)
     try {
-      const pruned = { ...next, messagesBySession: { ...next.messagesBySession } }
-      const victims = [...trimmedSessions]
-        .reverse()
-        .filter((s) => !s.pinned && s.id !== next.lastActiveSessionId)
-      for (const v of victims.slice(0, 20)) {
-        delete pruned.messagesBySession[v.id]
+      const victims = new Set(
+        [...trimmedSessions]
+          .reverse()
+          .filter((s) => !s.pinned && s.id !== next.lastActiveSessionId)
+          .slice(0, 20)
+          .map((s) => s.id),
+      )
+      const prunedSessions = trimmedSessions.filter((s) => !victims.has(s.id))
+      const prunedMessages: Record<string, AgentMessage[]> = {}
+      for (const s of prunedSessions) {
+        if (next.messagesBySession[s.id]) {
+          prunedMessages[s.id] = next.messagesBySession[s.id]
+        }
       }
-      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(pruned))
+      localStorage.setItem(
+        ARCHIVE_KEY,
+        JSON.stringify({
+          ...next,
+          sessions: prunedSessions,
+          messagesBySession: prunedMessages,
+        }),
+      )
     } catch {
       // Ignore if still full
     }
@@ -165,21 +179,31 @@ export function upsertArchivedConversation(
   return loadChatArchive()
 }
 
+export function sanitizeDisplayModel(modelUsed?: string | null): string | undefined {
+  const raw = (modelUsed || '').trim()
+  if (!raw) return undefined
+  if (/student[-_]|lora/i.test(raw)) return '本地模型'
+  return raw
+}
+
 export function saveConversationMessages(
   sessionId: string,
   messages: AgentMessage[],
   modelUsed?: string,
+  options?: { touchTimestamp?: boolean },
 ): ChatArchiveStore {
   const store = loadChatArchive()
   store.messagesBySession[sessionId] = messages
+  const touch = options?.touchTimestamp !== false
   const now = new Date().toISOString()
+  const cleanModel = sanitizeDisplayModel(modelUsed)
   store.sessions = store.sessions.map((s) =>
     s.id === sessionId
       ? {
           ...s,
-          updatedAt: now,
+          ...(touch ? { updatedAt: now } : {}),
           messageCount: messages.length,
-          ...(modelUsed ? { modelUsed } : {}),
+          ...(cleanModel ? { modelUsed: cleanModel } : {}),
         }
       : s,
   )
@@ -307,11 +331,12 @@ export function formatConversationMarkdown(
   session: ArchivedConversation,
   messages: AgentMessage[],
 ): string {
+  const cleanModel = sanitizeDisplayModel(session.modelUsed)
   const lines: string[] = [
     `# ${session.title}`,
     '',
     `- 课程：${session.subject}`,
-    `- 来源：${session.source === 'cloud' ? '云端 API' : '本地模型'}${session.modelUsed ? ` · ${session.modelUsed}` : ''}`,
+    `- 来源：${session.source === 'cloud' ? '云端' : '本地'}${cleanModel ? ` · ${cleanModel}` : ''}`,
     `- 更新时间：${new Date(session.updatedAt).toLocaleString('zh-CN')}`,
     '',
     '---',

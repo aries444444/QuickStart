@@ -6,9 +6,7 @@ import {
   ArrowUp,
   BookOpen,
   BookmarkPlus,
-  Brain,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -16,20 +14,15 @@ import {
   Download,
   FileText,
   Highlighter,
-  History,
   Laptop,
   Loader2,
-  MessageSquare,
   MessageSquarePlus,
   NotebookPen,
-  PanelRight,
   Pencil,
   Pin,
   PinOff,
   RefreshCw,
   Search,
-  Settings2,
-  Sparkles,
   Square,
   Trash2,
   Wrench,
@@ -51,7 +44,6 @@ import {
   type AgentModelEntry,
   type AgentRunTarget,
   type AgentTraceEvent,
-  type AgentTrainingStatus,
   type ByokConfig,
 } from '../api/agentClient'
 import {
@@ -61,6 +53,7 @@ import {
   loadChatArchive,
   matchesConversationQuery,
   mergeRemoteSessionsIntoArchive,
+  sanitizeDisplayModel,
   saveConversationMessages,
   setLastActiveConversationId,
   updateArchivedConversationMeta,
@@ -155,7 +148,6 @@ export function StudentAgentDock({
     return target ? (store.messagesBySession[target.id] ?? []) : []
   })
   const [models, setModels] = useState<AgentModelEntry[]>([])
-  const [training, setTraining] = useState<AgentTrainingStatus | null>(null)
 
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyFilter, setHistoryFilter] = useState<'all' | 'course' | 'archived'>('all')
@@ -171,11 +163,6 @@ export function StudentAgentDock({
   )
   const [compressingMap, setCompressingMap] = useState(false)
   const [telemetryTick, setTelemetryTick] = useState(0)
-
-  const [draftModels, setDraftModels] = useState<AgentModelEntry[] | null>(null)
-  const [savingModels, setSavingModels] = useState(false)
-  const [testingId, setTestingId] = useState<string | null>(null)
-  const [testMap, setTestMap] = useState<Record<string, string>>({})
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
@@ -225,6 +212,26 @@ export function StudentAgentDock({
     setAttachDocContext(false)
   }, [activeDoc?.id])
 
+  // Close distill menu on outside click or Escape
+  useEffect(() => {
+    if (!distillMenu) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDistillMenu(null)
+    }
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target?.closest('[data-distill-menu]')) {
+        setDistillMenu(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+    }
+  }, [distillMenu])
+
   // Abort active SSE stream on unmount
   useEffect(() => {
     return () => {
@@ -235,15 +242,13 @@ export function StudentAgentDock({
   const refreshBackend = useCallback(
     async (targetBase = baseUrl) => {
       try {
-        const [h, sRes, mRes, tRes] = await Promise.all([
+        const [h, sRes, mRes] = await Promise.all([
           agentApi.health(targetBase).catch(() => null),
           agentApi.listSessions(targetBase).catch(() => null),
           agentApi.listModels(targetBase).catch(() => null),
-          agentApi.trainingStatus(targetBase).catch(() => null),
         ])
         setHealth(h)
         if (mRes) setModels(mRes.models)
-        setTraining(tRes)
 
         if (sRes?.sessions) {
           const merged = mergeRemoteSessionsIntoArchive(sRes.sessions)
@@ -286,7 +291,9 @@ export function StudentAgentDock({
       .then((res) => {
         if (!cancelled && res.messages.length > 0) {
           setMessages(res.messages)
-          const updated = saveConversationMessages(activeSessionId, res.messages)
+          const updated = saveConversationMessages(activeSessionId, res.messages, undefined, {
+            touchTimestamp: false,
+          })
           setSessions(updated.sessions)
         }
       })
@@ -353,7 +360,6 @@ export function StudentAgentDock({
 
   if (!open) return null
 
-  const activeModels = draftModels ?? models
   const hasBackendCloudKey = models.some(
     (m) => m.enabled && m.role !== 'student' && Boolean(m.hasApiKey),
   )
@@ -429,10 +435,12 @@ export function StudentAgentDock({
     const safeSubject = courseName.replace(/\s+/g, ' ').trim().slice(0, 64) || '综合学习'
     const now = new Date().toISOString()
     let sessionId = activeSessionId
+    let createdNewSession = false
 
     if (useByokDirect) {
       if (!sessionId || !sessionId.startsWith('byok-')) {
         sessionId = `byok-${Date.now()}`
+        createdNewSession = true
         const created: ArchivedConversation = {
           id: sessionId,
           title: safeTitle,
@@ -457,6 +465,7 @@ export function StudentAgentDock({
             mode: 'explain',
           })
           sessionId = created.id
+          createdNewSession = true
           skipNextHistoryFetchRef.current = created.id
           setActiveSessionId(created.id)
           const updated = upsertArchivedConversation(
@@ -476,9 +485,9 @@ export function StudentAgentDock({
           onNotify?.(
             runTarget === 'local'
               ? isNetworkErr
-                ? `未检测到本机模型服务 (${baseUrl})，请先启动 student-agent 或切换到「云端」`
-                : `本机服务请求失败：${detail.slice(0, 120)}`
-              : `云端模型服务请求失败：${detail.slice(0, 120)}`,
+                ? `未检测到本地服务 (${baseUrl})，请先启动本地服务或切换到「云端」`
+                : `本地服务请求失败：${detail.slice(0, 120)}`
+              : `云端服务请求失败：${detail.slice(0, 120)}`,
             'error',
           )
           return
@@ -486,6 +495,7 @@ export function StudentAgentDock({
       }
     }
 
+    const baseMessages = createdNewSession ? [] : messages
     const userMsg: AgentMessage = {
       id: `u-${Date.now()}`,
       sessionId,
@@ -504,18 +514,18 @@ export function StudentAgentDock({
       createdAt: now,
     }
 
-    const prevMessagesForByok = [...messages, userMsg].map((m) => ({
+    const prevMessagesForByok = [...baseMessages, userMsg].map((m) => ({
       role: m.role,
       content: m.id === userMsg.id ? enrichedMessage : m.content,
     }))
 
-    const initialNextMessages = [...messages, userMsg, asstMsg]
+    const initialNextMessages = [...baseMessages, userMsg, asstMsg]
     messagesRef.current = initialNextMessages
     setInput('')
     setSubTab('chat')
     setMessages(initialNextMessages)
     // Persist user prompt immediately so it is never lost even if app closes mid-stream
-    const afterSendArchive = saveConversationMessages(sessionId, [...messages, userMsg])
+    const afterSendArchive = saveConversationMessages(sessionId, [...baseMessages, userMsg])
     setSessions(afterSendArchive.sessions)
     setStreaming(true)
 
@@ -564,8 +574,7 @@ export function StudentAgentDock({
         upsertTrace({
           id: `tool-${d.id}`,
           kind: 'tool_call',
-          title: `调用工具: ${d.name}`,
-          detail: JSON.stringify(d.args),
+          title: d.name === 'search_knowledge_base' ? '检索资料中' : '处理中',
           status: 'running',
         }),
       onToolResult: (d: { id: string; name: string; summary: string; ok: boolean }) =>
@@ -616,7 +625,7 @@ export function StudentAgentDock({
         upsertTrace({
           id: 'local-course-rag',
           kind: 'tool_result',
-          title: `课程资料检索 (${ragResult.hits.length} 处 · ${ragResult.elapsedMs}ms)`,
+          title: `检索到 ${ragResult.hits.length} 处课程资料`,
           detail: ragResult.hits
             .map((h, i) => `[${i + 1}] ${h.chunk.citationLabel} — ${h.chunk.text.slice(0, 72)}...`)
             .join('\n'),
@@ -772,8 +781,6 @@ export function StudentAgentDock({
     ? 'relative shrink-0 h-[calc(100vh-48px)] sticky top-12 border-l border-zinc-800/90 bg-[#0b0d12] flex flex-col text-zinc-100'
     : 'fixed top-12 right-0 bottom-0 z-40 border-l border-zinc-800/90 bg-[#0b0d12]/98 backdrop-blur-md shadow-[-12px_0_36px_rgba(0,0,0,0.45)] flex flex-col text-zinc-100'
 
-  const lossPoints = training?.trainingMetrics?.lossHistory || []
-
   return (
     <aside className={containerClass} style={{ width: `${width}px` }}>
       {/* Left drag resize handle */}
@@ -784,7 +791,7 @@ export function StudentAgentDock({
           document.body.style.userSelect = 'none'
         }}
         className="absolute inset-y-0 left-0 w-1 cursor-ew-resize hover:bg-blue-500/40 transition-colors"
-        title="拖拽调整面板宽度"
+        title="调整宽度"
       />
 
       {/* Minimal Header */}
@@ -793,24 +800,19 @@ export function StudentAgentDock({
           <span
             className={`h-1.5 w-1.5 rounded-full shrink-0 ${
               runTarget === 'local'
-                ? health?.localLoraReady
+                ? health?.ok
                   ? 'bg-emerald-400'
-                  : 'bg-amber-400'
+                  : 'bg-zinc-600'
                 : byok.apiKey || hasBackendCloudKey
                   ? 'bg-blue-400'
-                  : 'bg-amber-400'
+                  : 'bg-zinc-600'
             }`}
           />
-          <button
-            type="button"
-            onClick={() => setSubTab((t) => (t === 'history' ? 'chat' : 'history'))}
-            className="text-xs font-semibold tracking-tight text-zinc-100 truncate hover:text-blue-300 transition-colors text-left"
-            title={activeSession ? `当前对话：${activeSession.title}（点击切换历史对话）` : 'AI 导师'}
+          <span
+            className="text-xs font-medium tracking-tight text-zinc-100 truncate"
+            title={activeSession ? activeSession.title : 'AI 导师'}
           >
             {activeSession ? activeSession.title : 'AI 导师'}
-          </button>
-          <span className="text-[10.5px] text-zinc-500 truncate shrink-0 max-w-[96px]">
-            {courseName}
           </span>
         </div>
 
@@ -819,7 +821,7 @@ export function StudentAgentDock({
             type="button"
             onClick={handleNewChat}
             className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100 transition-colors"
-            title="新建对话"
+            title="新对话"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
           </button>
@@ -829,10 +831,10 @@ export function StudentAgentDock({
               onClick={onTogglePin}
               className={`rounded-md p-1.5 transition-colors ${
                 pinned
-                  ? 'bg-blue-500/15 text-blue-300'
+                  ? 'bg-zinc-800 text-zinc-100'
                   : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100'
               }`}
-              title={pinned ? '切换为右侧悬浮抽屉（不挤窗）' : '固定为并排分栏'}
+              title={pinned ? '取消固定' : '固定分栏'}
             >
               {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
             </button>
@@ -848,71 +850,48 @@ export function StudentAgentDock({
         </div>
       </div>
 
-      {/* Ultra-Clean 4-Tab Navigation */}
-      <div className="flex items-center justify-between border-b border-zinc-800/70 px-2.5 py-1.5 text-[11px]">
-        <div className="flex items-center gap-1">
-          {(
-            [
-              { id: 'chat', label: '对话', icon: MessageSquare },
-              { id: 'profile', label: '画像', icon: Brain },
-              { id: 'history', label: '历史', icon: History },
-              { id: 'settings', label: '设置', icon: Settings2 },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon
-            const active = subTab === t.id
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSubTab(t.id)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                  active
-                    ? 'bg-zinc-800 text-zinc-100 font-medium'
-                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
-                }`}
-              >
-                <Icon className="h-3 w-3" />
-                <span>{t.label}</span>
-              </button>
-            )
-          })}
-        </div>
-        <span className="text-[10px] text-zinc-500">{pinned ? '并排分栏' : '悬浮不挤窗'}</span>
+      {/* Quiet Text Tabs */}
+      <div className="flex items-center gap-1 border-b border-zinc-800/70 px-3 py-1.5 text-[11.5px]">
+        {(
+          [
+            { id: 'chat', label: '对话' },
+            { id: 'profile', label: '画像' },
+            { id: 'history', label: '历史' },
+            { id: 'settings', label: '设置' },
+          ] as const
+        ).map((t) => {
+          const active = subTab === t.id
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`rounded-md px-2 py-0.5 transition-colors ${
+                active
+                  ? 'bg-zinc-800 text-zinc-100 font-medium'
+                  : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          )
+        })}
       </div>
 
-      {/* TAB 1: Unified Natural Q&A Chat + Dot-Style Proactive Suggestions */}
+      {/* TAB 1: Chat */}
       {subTab === 'chat' && (
         <>
           <div className="flex-1 overflow-y-auto px-3.5 py-4 space-y-4">
             {messages.length === 0 ? (
-              <div className="pt-6 space-y-5">
-                <div className="text-center space-y-1">
-                  <h3 className="text-[15px] font-semibold text-zinc-100">直接问就行</h3>
-                  <p className="text-[12px] text-zinc-500">
-                    自动结合《{courseName}》的学习画像与卡壳记录自适应解答
-                  </p>
-                </div>
+              <div className="pt-8 space-y-4">
+                <div className="px-0.5 text-xs text-zinc-500">{courseName}</div>
 
-                {/* Dot-Style Real Proactive Suggestions from Local Telemetry */}
                 {learnerProfile.suggestions.length > 0 ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between px-0.5 text-[11px] text-zinc-500">
-                      <span className="inline-flex items-center gap-1">
-                        <Sparkles className="h-3 w-3 text-blue-400" /> 基于你近期阅读行为的强化建议
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSubTab('profile')}
-                        className="text-zinc-400 hover:text-zinc-200"
-                      >
-                        查看画像 →
-                      </button>
-                    </div>
+                  <div className="space-y-1.5">
                     {learnerProfile.suggestions.map((sug) => (
                       <div
                         key={sug.id}
-                        className="group relative rounded-xl border border-zinc-800/90 bg-zinc-900/45 p-3 hover:border-zinc-700 hover:bg-zinc-900 transition-colors"
+                        className="group relative rounded-lg border border-zinc-800/80 bg-zinc-900/35 px-3 py-2.5 hover:border-zinc-700 hover:bg-zinc-900/70 transition-colors"
                       >
                         <button
                           type="button"
@@ -924,21 +903,10 @@ export function StudentAgentDock({
                           }}
                           className="w-full text-left pr-5"
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                sug.reviewTopicId
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-blue-500/15 text-blue-300'
-                              }`}
-                            >
-                              {sug.tag}
-                            </span>
-                            <span className="text-[12.5px] font-medium text-zinc-200 truncate">
-                              {sug.title}
-                            </span>
+                          <div className="text-[12.5px] font-medium text-zinc-200 truncate">
+                            {sug.title}
                           </div>
-                          <div className="text-[11px] text-zinc-500 mt-1 line-clamp-2">
+                          <div className="text-[11px] text-zinc-500 mt-0.5 truncate">
                             {sug.detail}
                           </div>
                         </button>
@@ -950,8 +918,8 @@ export function StudentAgentDock({
                             }
                             dismissSuggestionTip(sug.id)
                           }}
-                          className="absolute top-2.5 right-2.5 rounded p-0.5 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-zinc-300"
-                          title="忽略此建议"
+                          className="absolute top-2.5 right-2 rounded p-0.5 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-zinc-300"
+                          title="忽略"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -959,25 +927,24 @@ export function StudentAgentDock({
                     ))}
                   </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {[
                       {
-                        title: '帮我讲透当前课程最核心的概念',
-                        prompt: `请用通俗直觉加清晰公式，帮我梳理《${courseName}》里最核心的基础概念和常见易错点。`,
+                        title: `梳理《${courseName}》的核心概念`,
+                        prompt: `请用清晰的直觉和公式，帮我梳理《${courseName}》最核心的概念和易错点。`,
                       },
                       {
-                        title: '一步步引导我做题（别直接给答案）',
-                        prompt: `我想练一道《${courseName}》的经典题，请先出题并提示第一步思路，等我回答再往下推。`,
+                        title: '出一道练习题，分步引导我做',
+                        prompt: `我想练一道《${courseName}》的典型题，请先出题并提示第一步思路，等我回答再继续。`,
                       },
                     ].map((s) => (
                       <button
                         key={s.title}
                         type="button"
                         onClick={() => void handleSend(s.prompt)}
-                        className="w-full text-left rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-2.5 hover:border-zinc-700 hover:bg-zinc-900 transition-colors"
+                        className="w-full text-left rounded-lg border border-zinc-800/80 bg-zinc-900/35 px-3 py-2.5 text-[12.5px] text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900/70 hover:text-zinc-100 transition-colors"
                       >
-                        <div className="text-[12.5px] font-medium text-zinc-200">{s.title}</div>
-                        <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{s.prompt}</div>
+                        {s.title}
                       </button>
                     ))}
                   </div>
@@ -996,7 +963,7 @@ export function StudentAgentDock({
                   )
                 }
                 return (
-                  <div key={msg.id} className="group space-y-1.5">
+                  <div key={msg.id} data-msg-id={msg.id} className="group space-y-1.5">
                     <CompactTracePill trace={msg.trace} streaming={isLastStreaming} />
                     {msg.content ? (
                       <div
@@ -1004,7 +971,7 @@ export function StudentAgentDock({
                         dangerouslySetInnerHTML={{ __html: renderMarkdownWithMath(msg.content) }}
                       />
                     ) : isLastStreaming ? (
-                      <div className="text-xs text-zinc-500 animate-pulse">正在思考...</div>
+                      <div className="text-xs text-zinc-500">思考中…</div>
                     ) : null}
                     {!isLastStreaming && msg.content && (
                       <div
@@ -1035,21 +1002,34 @@ export function StudentAgentDock({
                         </button>
 
                         {(onSaveToNewNote || (activeDoc && onSaveToPageAnnotation)) && (
-                          <div className="relative">
+                          <div className="relative" data-distill-menu>
                             <button
                               type="button"
                               onMouseDown={(e) => {
-                                // Capture highlighted snippet BEFORE button focus clears text selection
                                 e.preventDefault()
-                                const sel = window.getSelection()?.toString().trim() || ''
+                              }}
+                              onClick={(e) => {
+                                const msgEl = (e.currentTarget as HTMLElement).closest(
+                                  '[data-msg-id]',
+                                )
+                                const sel = window.getSelection()
+                                const inThisMsg = Boolean(
+                                  sel &&
+                                    msgEl &&
+                                    sel.anchorNode &&
+                                    sel.focusNode &&
+                                    msgEl.contains(sel.anchorNode) &&
+                                    msgEl.contains(sel.focusNode),
+                                )
+                                const selectedText = inThisMsg ? (sel?.toString().trim() || '') : ''
                                 setDistillMenu((curr) =>
                                   curr?.msgId === msg.id
                                     ? null
-                                    : { msgId: msg.id, selectedText: sel },
+                                    : { msgId: msg.id, selectedText },
                                 )
                               }}
                               className="inline-flex items-center gap-1 hover:text-zinc-200"
-                              title="沉淀为当前页批注或独立新笔记（划选文字可只存选中片段）"
+                              title="沉淀为当前页批注或独立新笔记"
                             >
                               <BookmarkPlus className="h-3 w-3" /> 沉淀
                             </button>
@@ -1132,7 +1112,9 @@ export function StudentAgentDock({
                           </div>
                         )}
 
-                        {msg.modelUsed && <span className="font-mono">{msg.modelUsed}</span>}
+                        {sanitizeDisplayModel(msg.modelUsed) && (
+                          <span className="font-mono">{sanitizeDisplayModel(msg.modelUsed)}</span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1171,7 +1153,7 @@ export function StudentAgentDock({
                     void handleSend()
                   }
                 }}
-                placeholder="直接提问… Enter 发送，Shift+Enter 换行"
+                placeholder="输入问题…"
                 className="w-full bg-transparent px-3 pt-2.5 pb-1 text-[13px] text-zinc-100 placeholder:text-zinc-500 outline-none resize-none max-h-36"
               />
 
@@ -1189,7 +1171,7 @@ export function StudentAgentDock({
                         ? 'bg-zinc-700 text-zinc-100 font-medium'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
-                    title="本机 RTX 4060 自训学生模型（零 API 费用、离线可用）"
+                    title="本地服务"
                   >
                     <Laptop className="h-3 w-3" />
                     本地
@@ -1205,7 +1187,7 @@ export function StudentAgentDock({
                         ? 'bg-blue-600/80 text-white font-medium'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
-                    title="强开源云端模型池 / 直连 BYOK（复杂推导更精准）"
+                    title="云端 API"
                   >
                     <Cloud className="h-3 w-3" />
                     云端
@@ -1343,10 +1325,10 @@ export function StudentAgentDock({
                 type="button"
                 disabled={compressingMap}
                 onClick={() => void handleCompressCourseMap()}
-                className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10.5px] text-blue-300 hover:bg-blue-500/20 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-[10.5px] text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
               >
-                {compressingMap ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                {compressingMap ? '压缩中...' : 'AI 精炼'}
+                {compressingMap ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                {compressingMap ? '生成中…' : '生成摘要'}
               </button>
             </div>
             <div
@@ -1364,34 +1346,24 @@ export function StudentAgentDock({
       {/* TAB 3: Agent-Platform Conversation Manager */}
       {subTab === 'history' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {/* Top Search + New Chat */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-              <input
-                value={historyQuery}
-                onChange={(e) => setHistoryQuery(e.target.value)}
-                placeholder="搜索对话、课程或内容..."
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-7 text-[11.5px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
-              />
-              {historyQuery && (
-                <button
-                  type="button"
-                  onClick={() => setHistoryQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={handleNewChat}
-              className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-950 hover:bg-white transition-colors"
-            >
-              <MessageSquarePlus className="h-3 w-3" />
-              新对话
-            </button>
+          {/* Top Search (New Chat lives solely in the top header) */}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <input
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
+              placeholder="搜索对话、课程或内容…"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-7 text-[11.5px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+            />
+            {historyQuery && (
+              <button
+                type="button"
+                onClick={() => setHistoryQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
 
           {/* Filter Pills */}
@@ -1483,11 +1455,11 @@ export function StudentAgentDock({
                               <span className="truncate max-w-[96px]">{s.subject}</span>
                               <span>·</span>
                               <span>{s.source === 'cloud' ? '云端' : '本地'}</span>
-                              {s.modelUsed && (
+                              {sanitizeDisplayModel(s.modelUsed) && (
                                 <>
                                   <span>·</span>
                                   <span className="truncate font-mono max-w-[110px]">
-                                    {s.modelUsed}
+                                    {sanitizeDisplayModel(s.modelUsed)}
                                   </span>
                                 </>
                               )}
@@ -1604,11 +1576,10 @@ export function StudentAgentDock({
         </div>
       )}
 
-      {/* TAB 4: Settings (BYOK Cloud Direct + Optional Local Model Service) */}
+      {/* TAB 4: Settings (Single Cloud API + Single Local Service) */}
       {subTab === 'settings' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {/* BYOK Cloud Direct Config (works with ZERO Python backend!) */}
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-zinc-200">云端 API</span>
               <button
@@ -1616,9 +1587,9 @@ export function StudentAgentDock({
                 onClick={() => {
                   const saved = saveByokConfig(byok)
                   setByok(saved)
-                  onNotify?.('云端 API 配置已保存', 'success')
+                  onNotify?.('已保存', 'success')
                 }}
-                className="rounded-md bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500"
+                className="rounded-md bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-950 hover:bg-white transition-colors"
               >
                 保存
               </button>
@@ -1632,10 +1603,19 @@ export function StudentAgentDock({
             />
           </div>
 
-          {/* Optional Local Backend & Self-Trained Model Status */}
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-2">
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-zinc-200">本地服务</span>
+              <span className="text-[11px] text-zinc-500">
+                {health?.ok ? '已连接' : '未连接'}
+              </span>
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={baseUrlInput}
+                onChange={(e) => setBaseUrlInput(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-300 outline-none focus:border-zinc-600"
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -1643,112 +1623,14 @@ export function StudentAgentDock({
                   const saved = saveAgentBaseUrl(baseUrlInput)
                   setBaseUrlInput(saved)
                   setBaseUrl(saved)
-                  setDraftModels(null)
-                  setTestMap({})
                   void refreshBackend(saved)
                 }}
-                className="inline-flex items-center gap-1 rounded border border-zinc-700 px-1.5 py-0.5 text-[10.5px] text-zinc-300 hover:bg-zinc-800"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
               >
-                <RefreshCw className="h-2.5 w-2.5" /> 重连
+                <RefreshCw className="h-3 w-3" /> 连接
               </button>
             </div>
-            <input
-              value={baseUrlInput}
-              onChange={(e) => setBaseUrlInput(e.target.value)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
-            />
-            <div className="flex items-center justify-between text-[11px] text-zinc-400">
-              <span>状态：{health?.ok ? '已连接' : '未连接'}</span>
-              {training?.adapterReady && (
-                <span className="inline-flex items-center gap-1 text-emerald-400">
-                  <CheckCircle2 className="h-3 w-3" /> LoRA 就绪
-                </span>
-              )}
-            </div>
-            {training?.trainingMetrics && lossPoints.length >= 2 && (
-              <div className="pt-1 space-y-1">
-                <div className="text-[10.5px] text-zinc-500">
-                  RTX 4060 微调 Loss: {training.trainingMetrics.initialLoss?.toFixed(2)} →{' '}
-                  <span className="text-emerald-400">
-                    {training.trainingMetrics.finalLoss?.toFixed(2)}
-                  </span>
-                </div>
-                <DarkLossSparkline points={lossPoints} />
-              </div>
-            )}
           </div>
-
-          {/* Local Backend Model Pool (only when backend is online) */}
-          {health?.ok && activeModels.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-zinc-400">本机后端模型池路由</span>
-                {draftModels && (
-                  <button
-                    type="button"
-                    disabled={savingModels}
-                    onClick={async () => {
-                      setSavingModels(true)
-                      try {
-                        const res = await agentApi.saveModels(baseUrl, draftModels)
-                        setModels(res.models)
-                        setDraftModels(null)
-                        onNotify?.('后端模型池已更新', 'success')
-                      } finally {
-                        setSavingModels(false)
-                      }
-                    }}
-                    className="rounded-md bg-blue-600 px-2 py-0.5 text-[11px] text-white"
-                  >
-                    {savingModels ? '保存中...' : '保存池配置'}
-                  </button>
-                )}
-              </div>
-              {activeModels.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-2.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-zinc-200 truncate">{m.name}</span>
-                    <button
-                      type="button"
-                      disabled={testingId === m.id}
-                      onClick={async () => {
-                        setTestingId(m.id)
-                        try {
-                          const r = await agentApi.testModel(baseUrl, m.id)
-                          setTestMap((p) => ({
-                            ...p,
-                            [m.id]: r.ok ? `在线 ${r.latencyMs ?? 0}ms` : r.error || '不可达',
-                          }))
-                        } finally {
-                          setTestingId(null)
-                        }
-                      }}
-                      className="rounded border border-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
-                    >
-                      {testingId === m.id ? '...' : testMap[m.id] || '测速'}
-                    </button>
-                  </div>
-                  <input
-                    type="password"
-                    value={m.apiKey ?? ''}
-                    onChange={(e) => {
-                      const base = draftModels ?? models
-                      setDraftModels(
-                        base.map((x) => (x.id === m.id ? { ...x, apiKey: e.target.value } : x)),
-                      )
-                    }}
-                    placeholder={
-                      m.hasApiKey ? `已配置 (${m.apiKeyMasked || '***'})` : '可选 API Key'
-                    }
-                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-mono text-zinc-300 outline-none"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
     </aside>
@@ -1763,56 +1645,57 @@ function CompactTracePill({
   streaming?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
-  if (!trace.length) return null
 
+  // Only surface real retrieval / tool / reasoning steps — hide noisy routing metadata
   const resultIds = new Set(trace.filter((t) => t.kind === 'tool_result').map((t) => t.id))
-  const visible = trace.filter((t) => !(t.kind === 'tool_call' && resultIds.has(t.id)))
+  const visible = trace.filter(
+    (t) =>
+      t.kind !== 'route' &&
+      !(t.kind === 'tool_call' && resultIds.has(t.id)),
+  )
+  if (!visible.length) return null
 
-  const routeEvt = visible.find((t) => t.kind === 'route')
-  const toolCount = visible.filter((t) => t.kind === 'tool_result').length
+  const toolResults = visible.filter((t) => t.kind === 'tool_result')
   const running = visible.find((t) => t.status === 'running')
 
   const label =
     streaming && running
       ? running.title
-      : [routeEvt?.title, toolCount > 0 ? `${toolCount} 项工具` : null].filter(Boolean).join(' · ') ||
-        `${visible.length} 步骤`
+      : toolResults.length === 1
+        ? toolResults[0].title
+        : toolResults.length > 1
+          ? `已检索 ${toolResults.length} 项资料`
+          : '过程'
 
   return (
     <div>
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-2.5 py-0.5 text-[11px] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 transition-colors"
+        className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
       >
-        {streaming ? (
-          <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
-        ) : (
-          <Check className="h-3 w-3 text-emerald-400" />
-        )}
+        {streaming && running && <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />}
         <span className="truncate max-w-[290px]">{label}</span>
         {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
       </button>
 
       {expanded && (
-        <div className="mt-1.5 rounded-xl border border-zinc-800/90 bg-zinc-900/60 px-2.5 py-2 space-y-1.5 text-[11px] text-zinc-400">
+        <div className="mt-1.5 rounded-lg border border-zinc-800/80 bg-zinc-900/40 px-2.5 py-2 space-y-1.5 text-[11px] text-zinc-400">
           {visible.map((item, idx) => (
             <div key={`${item.id}-${idx}`} className="flex items-start gap-1.5">
               <span className="mt-0.5 shrink-0">
-                {item.kind === 'route' ? (
-                  <PanelRight className="h-3 w-3 text-blue-400" />
-                ) : item.kind === 'tool_call' || item.kind === 'tool_result' ? (
-                  <Wrench className="h-3 w-3 text-amber-400" />
+                {item.kind === 'tool_call' || item.kind === 'tool_result' ? (
+                  <Wrench className="h-3 w-3 text-zinc-500" />
                 ) : item.status === 'error' ? (
                   <AlertCircle className="h-3 w-3 text-rose-400" />
                 ) : (
-                  <Check className="h-3 w-3 text-emerald-400" />
+                  <Check className="h-3 w-3 text-zinc-500" />
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-zinc-200 font-medium">{item.title}</div>
+                <div className="text-zinc-300">{item.title}</div>
                 {item.detail && (
-                  <div className="mt-0.5 text-[10.5px] text-zinc-400 whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
+                  <div className="mt-0.5 text-[10.5px] text-zinc-500 whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
                     {item.detail}
                   </div>
                 )}
@@ -1822,36 +1705,5 @@ function CompactTracePill({
         </div>
       )}
     </div>
-  )
-}
-
-function DarkLossSparkline({ points }: { points: Array<{ step: number; loss: number }> }) {
-  const w = 300
-  const h = 56
-  const pad = 6
-  const vals = points.map((p) => p.loss)
-  const minV = Math.min(...vals)
-  const maxV = Math.max(...vals)
-  const span = Math.max(maxV - minV, 0.05)
-
-  const poly = points
-    .map((p, i) => {
-      const x = pad + (i / Math.max(points.length - 1, 1)) * (w - pad * 2)
-      const y = h - pad - ((p.loss - minV) / span) * (h - pad * 2)
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
-
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[56px]">
-      <polyline
-        fill="none"
-        stroke="#60a5fa"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        points={poly}
-      />
-    </svg>
   )
 }

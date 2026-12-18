@@ -20,6 +20,10 @@
 4. **Non-Destructive In-Place Color Annotations**:
    - Users click "注释", select text, pick/change highlight colors, and write comments.
    - Highlights and comments are saved independently (`GET/PUT /api/annotations/:docId`) and **MUST NEVER mutate the source document file**.
+5. **De-AI-ified Minimalism & Release Cleanliness**:
+   - **Single-Entry Restraint**: Consolidate related settings/services into one clean entry; never split one service into duplicate panels or pile micro-widgets/badges/parenthetical marketing tags into small drawers.
+   - **No Internal Training Leakage**: Local model training code/weights stay strictly local (`student-agent/` ignored by Git) and must **never** surface in user-facing UI or public releases (no Loss charts, LoRA badges, GPU fine-tuning metrics, or internal model-training labels).
+   - **Co-work Discipline**: Gemini and Codex collaborate on implementation and review to uphold minimalism and code quality.
 
 ## 3. Required Backend Contract
 

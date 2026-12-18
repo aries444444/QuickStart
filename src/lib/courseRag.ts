@@ -313,13 +313,15 @@ export function buildCourseChunks(params: {
   annotationsMap: Record<string, DocumentAnnotation[]>
 }): { chunks: RagChunk[]; sourceCount: number } {
   const { folderId, documents, notes, annotationsMap } = params
-  const courseDocs = folderId ? documents.filter((d) => d.folderId === folderId) : documents
-  const courseNotes = folderId ? notes.filter((n) => n.folderId === folderId) : notes
+  // Scope strictly to the active course folder to avoid cross-course leakage
+  if (!folderId) return { chunks: [], sourceCount: 0 }
+  const courseDocs = documents.filter((d) => d.folderId === folderId)
+  const courseNotes = notes.filter((n) => n.folderId === folderId)
 
   const chunks: RagChunk[] = []
   let sourceCount = 0
 
-  // 1. Documents (extracted per-page text or rawText)
+  // 1. Documents (extracted per-page text, falling back to rawText if pages yielded no usable text)
   for (const doc of courseDocs) {
     let docHasContent = false
     if (doc.extractedPages && Object.keys(doc.extractedPages).length > 0) {
@@ -348,10 +350,11 @@ export function buildCourseChunks(params: {
           )
         })
       }
-    } else if (doc.rawText && doc.rawText.trim().length >= 24) {
+    }
+    if (!docHasContent && doc.rawText && doc.rawText.trim().length >= 24) {
       docHasContent = true
       const pieces = splitIntoOverlappingChunks(doc.rawText)
-      pieces.slice(0, 60).forEach((piece, idx) => {
+      pieces.slice(0, 200).forEach((piece, idx) => {
         chunks.push(
           makeChunk(
             `doc:${doc.id}:raw:${idx}`,
