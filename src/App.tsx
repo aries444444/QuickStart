@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Presentation,
   Settings,
+  Sparkles,
   StickyNote,
   Upload,
   X,
@@ -41,6 +42,9 @@ const ManualView = lazy(() =>
 )
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+)
+const StudentAgentDock = lazy(() =>
+  import('./components/StudentAgentDock').then((m) => ({ default: m.StudentAgentDock })),
 )
 import { detectDocumentKind } from './lib/documents'
 import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf'
@@ -120,6 +124,12 @@ export function App() {
   const [createCourseOpen, setCreateCourseOpen] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => !hasSeenOnboarding())
   const [floatingPadOpen, setFloatingPadOpen] = useState(false)
+  const [agentDockOpen, setAgentDockOpen] = useState(false)
+  const [agentDockPinned, setAgentDockPinned] = useState(false)
+
+  const toggleAgentDock = useCallback(() => {
+    setAgentDockOpen((prev) => !prev)
+  }, [])
 
   const dismissOnboarding = useCallback(() => {
     markOnboardingSeen()
@@ -144,12 +154,21 @@ export function App() {
     setFloatingPadOpen(true)
   }, [])
 
-  // Global Alt+N hotkey to toggle Floating Quick-Note Pad + clear stuck file-drag overlay
+  // Global Alt+N (Quick-Note) & Alt+A (AI Tutor Dock) hotkeys + clear stuck file-drag overlay
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         toggleFloatingPad()
+      } else if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.repeat &&
+        e.key.toLowerCase() === 'a'
+      ) {
+        e.preventDefault()
+        toggleAgentDock()
       } else if (e.key === 'Escape') {
         setGlobalDragging(false)
       }
@@ -165,7 +184,7 @@ export function App() {
       window.removeEventListener('dragend', clearDrag)
       window.removeEventListener('drop', clearDrag)
     }
-  }, [toggleFloatingPad])
+  }, [toggleFloatingPad, toggleAgentDock])
 
   const [folders, setFolders] = useState<CourseFolder[]>(() => {
     const saved = loadFolders()
@@ -854,6 +873,10 @@ export function App() {
   const getFolderName = (folderId: string) =>
     folders.find((f) => f.id === folderId)?.name ?? '学习笔记'
 
+  const currentOpenDoc =
+    activeView.type === 'doc' ? (documents.find((d) => d.id === activeView.docId) ?? null) : null
+  const currentCourseContextName = getFolderName(currentOpenDoc?.folderId || activeFolderId)
+
   void docOverrides
 
   // Render Dashboard when on 'dashboard'
@@ -889,6 +912,20 @@ export function App() {
               onUpdateNote={handleUpdateNote}
               onDeleteNote={(id) => handleDeleteNotes([id])}
               onClose={() => setFloatingPadOpen(false)}
+              onNotify={notify}
+            />
+          </Suspense>
+        )}
+        {agentDockOpen && (
+          <Suspense fallback={null}>
+            <StudentAgentDock
+              open={agentDockOpen}
+              pinned={false}
+              allowPin={false}
+              onTogglePin={() => setAgentDockPinned((p) => !p)}
+              onClose={() => setAgentDockOpen(false)}
+              activeCourseName={currentCourseContextName}
+              activeDoc={null}
               onNotify={notify}
             />
           </Suspense>
@@ -998,8 +1035,21 @@ export function App() {
           })}
         </div>
 
-        {/* Right Parallel Core Modules: QuickNote | Manual | Settings */}
+        {/* Right Parallel Core Modules: AI Tutor | QuickNote | Manual | Settings */}
         <div className="mb-1.5 ml-2 flex shrink-0 items-center gap-1.5">
+          <button
+            onClick={toggleAgentDock}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+              agentDockOpen
+                ? 'border-blue-400/50 bg-blue-500/15 text-blue-200'
+                : 'border-zinc-800/90 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+            }`}
+            title="打开/收起 AI 导师学习面板 (Alt+A)"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+            <span className="hidden sm:inline">AI 导师</span>
+          </button>
+
           <button
             onClick={toggleFloatingPad}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
@@ -1044,8 +1094,9 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="relative flex-1">
+      {/* Main Content + Optional Non-Intrusive Student Agent Dock */}
+      <div className="relative flex flex-1 min-w-0">
+        <main className="relative min-w-0 flex-1">
         <Suspense
           fallback={
             <div className="flex h-[calc(100vh-48px)] items-center justify-center text-xs text-zinc-500">
@@ -1134,6 +1185,20 @@ export function App() {
         })}
         </Suspense>
       </main>
+      {agentDockOpen && (
+        <Suspense fallback={null}>
+          <StudentAgentDock
+            open={agentDockOpen}
+            pinned={agentDockPinned}
+            onTogglePin={() => setAgentDockPinned((p) => !p)}
+            onClose={() => setAgentDockOpen(false)}
+            activeCourseName={currentCourseContextName}
+            activeDoc={currentOpenDoc}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
+      </div>
 
       {/* Course Creation Modal (inside Learning Notes module) */}
       <CreateCourseModal
