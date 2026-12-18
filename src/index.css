@@ -595,3 +595,42 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   background: rgba(113, 113, 122, 0.5);
 }
 
+/* ============================================================================
+   Study Activity Heatmap Color Scales (GitHub / Antigravity Palettes — Dark & Light)
+   ============================================================================ */
+.qs-hm-cell[data-hm-level="0"] {
+  background-color: rgba(39, 39, 42, 0.55);
+}
+[data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="1"] { background-color: #0e4429; }
+[data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="2"] { background-color: #006d32; }
+[data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="3"] { background-color: #26a641; }
+[data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="4"] { background-color: #39d353; }
+
+[data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="1"] { background-color: #0c3547; }
+[data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="2"] { background-color: #0369a1; }
+[data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="3"] { background-color: #0ea5e9; }
+[data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="4"] { background-color: #38bdf8; }
+
+[data-hm-palette="amber"] .qs-hm-cell[data-hm-level="1"] { background-color: #451a03; }
+[data-hm-palette="amber"] .qs-hm-cell[data-hm-level="2"] { background-color: #92400e; }
+[data-hm-palette="amber"] .qs-hm-cell[data-hm-level="3"] { background-color: #d97706; }
+[data-hm-palette="amber"] .qs-hm-cell[data-hm-level="4"] { background-color: #fbbf24; }
+
+html[data-theme="light"] .qs-hm-cell[data-hm-level="0"] {
+  background-color: #ebedf0;
+}
+html[data-theme="light"] [data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="1"] { background-color: #9be9a8; }
+html[data-theme="light"] [data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="2"] { background-color: #40c463; }
+html[data-theme="light"] [data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="3"] { background-color: #30a14e; }
+html[data-theme="light"] [data-hm-palette="emerald"] .qs-hm-cell[data-hm-level="4"] { background-color: #216e39; }
+
+html[data-theme="light"] [data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="1"] { background-color: #bae6fd; }
+html[data-theme="light"] [data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="2"] { background-color: #38bdf8; }
+html[data-theme="light"] [data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="3"] { background-color: #0284c7; }
+html[data-theme="light"] [data-hm-palette="cyan"] .qs-hm-cell[data-hm-level="4"] { background-color: #075985; }
+
+html[data-theme="light"] [data-hm-palette="amber"] .qs-hm-cell[data-hm-level="1"] { background-color: #fde68a; }
+html[data-theme="light"] [data-hm-palette="amber"] .qs-hm-cell[data-hm-level="2"] { background-color: #fbbf24; }
+html[data-theme="light"] [data-hm-palette="amber"] .qs-hm-cell[data-hm-level="3"] { background-color: #d97706; }
+html[data-theme="light"] [data-hm-palette="amber"] .qs-hm-cell[data-hm-level="4"] { background-color: #92400e; }
+

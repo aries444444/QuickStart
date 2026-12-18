@@ -41,12 +41,62 @@ export interface ReviewTopicRecord {
   reviewCount: number
 }
 
+export interface DailyStudyBucket {
+  activeSeconds: number
+  lookups: number
+  annotations: number
+  notes: number
+  chats: number
+}
+
 export interface LearnerTelemetryStore {
   docs: Record<string, DocumentTelemetry>
   lookupsByCourse: Record<string, LookupRecord[]>
   reviewTopicsByCourse?: Record<string, ReviewTopicRecord[]>
+  dailyActivity?: Record<string, DailyStudyBucket>
   dismissedTips: string[]
   updatedAt: string
+}
+
+export function toLocalDateKey(input: Date | string | number = new Date()): string {
+  const d = input instanceof Date ? input : new Date(input)
+  if (!Number.isFinite(d.getTime())) return ''
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function bumpDailyBucket(
+  store: LearnerTelemetryStore,
+  patch: Partial<DailyStudyBucket>,
+  dateKey = toLocalDateKey(),
+): void {
+  if (!dateKey) return
+  if (!store.dailyActivity) store.dailyActivity = {}
+  const curr = store.dailyActivity[dateKey] ?? {
+    activeSeconds: 0,
+    lookups: 0,
+    annotations: 0,
+    notes: 0,
+    chats: 0,
+  }
+  curr.activeSeconds += patch.activeSeconds ?? 0
+  curr.lookups += patch.lookups ?? 0
+  curr.annotations += patch.annotations ?? 0
+  curr.notes += patch.notes ?? 0
+  curr.chats += patch.chats ?? 0
+  store.dailyActivity[dateKey] = curr
+}
+
+export function recordDailyActivityEvent(
+  kind: 'annotations' | 'notes' | 'chats' | 'lookups',
+  delta = 1,
+): void {
+  if (delta <= 0) return
+  const store = loadTelemetryStore()
+  bumpDailyBucket(store, { [kind]: delta })
+  saveTelemetryStore(store)
 }
 
 export interface StoredCourseMap {
@@ -105,6 +155,7 @@ function emptyStore(): LearnerTelemetryStore {
     docs: {},
     lookupsByCourse: {},
     reviewTopicsByCourse: {},
+    dailyActivity: {},
     dismissedTips: [],
     updatedAt: new Date().toISOString(),
   }
@@ -124,6 +175,10 @@ export function loadTelemetryStore(): LearnerTelemetryStore {
       reviewTopicsByCourse:
         parsed.reviewTopicsByCourse && typeof parsed.reviewTopicsByCourse === 'object'
           ? parsed.reviewTopicsByCourse
+          : {},
+      dailyActivity:
+        parsed.dailyActivity && typeof parsed.dailyActivity === 'object'
+          ? parsed.dailyActivity
           : {},
       dismissedTips: Array.isArray(parsed.dismissedTips) ? parsed.dismissedTips : [],
       updatedAt: parsed.updatedAt || new Date().toISOString(),
@@ -196,6 +251,7 @@ export function recordStudyQuestionTopic(
     })
   }
   store.reviewTopicsByCourse[folderId] = list.slice(0, 24)
+  bumpDailyBucket(store, { chats: 1 })
   saveTelemetryStore(store)
 }
 
@@ -259,6 +315,7 @@ export function recordActiveDwell(
   existing.pages[pageNumber] = p
 
   store.docs[docId] = existing
+  bumpDailyBucket(store, { activeSeconds: deltaSeconds })
   saveTelemetryStore(store)
 }
 
@@ -338,6 +395,7 @@ export function recordStudyLookup(
   docRec.pages[pageNumber] = p
   docRec.updatedAt = now
   store.docs[docId] = docRec
+  bumpDailyBucket(store, { lookups: 1 })
 
   // Upsert course lookup hotspot list
   const list = store.lookupsByCourse[folderId] ?? []

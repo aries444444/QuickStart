@@ -47,6 +47,7 @@ const StudentAgentDock = lazy(() =>
   import('./components/StudentAgentDock').then((m) => ({ default: m.StudentAgentDock })),
 )
 import { indexCourseFolderSilently } from './lib/courseIndexer'
+import { recordDailyActivityEvent } from './lib/learnerTelemetry'
 import { detectDocumentKind } from './lib/documents'
 import {
   createSubfolderInState,
@@ -381,6 +382,10 @@ export function App() {
   const handleChangeAnnotations = useCallback(
     (docId: string, nextList: DocumentAnnotation[]) => {
       setAnnotationsMap((prev) => {
+        const prevCount = prev[docId]?.length ?? 0
+        if (nextList.length > prevCount) {
+          recordDailyActivityEvent('annotations', nextList.length - prevCount)
+        }
         const next = { ...prev, [docId]: nextList }
         saveAnnotationsMap(next)
         return next
@@ -1014,6 +1019,7 @@ export function App() {
         saveCourseNotes(next)
         return next
       })
+      recordDailyActivityEvent('notes', 1)
       return note
     },
     [courseNotes, folders],

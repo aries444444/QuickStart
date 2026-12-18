@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { getDesktopBridge } from '../lib/export'
 import { PORTAL_MODULES, type PortalModuleDefinition } from '../services/modules'
+import { StudyHeatmap } from './StudyHeatmap'
 import type {
   CourseFolder,
   CourseNote,
@@ -129,6 +130,13 @@ export function DashboardView({
             )
           })}
         </section>
+
+        {/* Study Activity Heatmap (GitHub & Antigravity style centerpiece) */}
+        <StudyHeatmap
+          annotationsMap={annotationsMap}
+          notes={notes}
+          onStartLearning={() => onEnterModule('library')}
+        />
 
         {/* Secondary Navigation Cards (Manual & Settings; primary Library entry is "开始学习") */}
         <section>
