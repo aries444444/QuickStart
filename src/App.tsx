@@ -48,6 +48,18 @@ const StudentAgentDock = lazy(() =>
 )
 import { indexCourseFolderSilently } from './lib/courseIndexer'
 import { detectDocumentKind } from './lib/documents'
+import {
+  createSubfolderInState,
+  deleteSubfolderInState,
+  getBaseName,
+  getParentSubPath,
+  moveDocumentsInState,
+  moveSubfolderInState,
+  normalizeSubPath,
+  renameSubfolderInState,
+  resolveUniqueName,
+  type DocMetaPatch,
+} from './lib/folderHierarchy'
 import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf'
 import { getDesktopBridge, syncDownloadDirToDesktop } from './lib/export'
 import {
@@ -616,78 +628,94 @@ export function App() {
     }
   }
 
-  const handleCreateSubfolder = (folderId: string, fullSubPath: string) => {
-    const clean = fullSubPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    if (!clean) return
-    setFolders((prev) => {
-      const next = prev.map((f) => {
-        if (f.id !== folderId) return f
-        const merged = Array.from(new Set([...(f.subfolders ?? []), clean]))
-        return { ...f, subfolders: merged }
-      })
-      saveFolders(next)
-      return next
-    })
-    notify(`已创建子目录「${clean}」`, 'success')
+  const persistDocMetaPatches = (patches: Record<string, DocMetaPatch>) => {
+    const entries = Object.entries(patches)
+    if (entries.length === 0) return
+    patchDocOverrides(patches)
+    for (const [docId, patch] of entries) {
+      void updateUploadedDocumentMeta(docId, patch)
+    }
   }
 
-  const handleRenameSubfolder = (folderId: string, oldSubPath: string, newSubPath: string) => {
-    const remap = (p?: string) => {
-      const clean = (p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-      if (clean === oldSubPath) return newSubPath
-      if (clean.startsWith(`${oldSubPath}/`)) return `${newSubPath}${clean.slice(oldSubPath.length)}`
-      return clean
+  const handleCreateSubfolder = (
+    folderId: string,
+    fullSubPath: string,
+  ): { ok: true; createdPath: string } | { ok: false; error: string } => {
+    const clean = normalizeSubPath(fullSubPath)
+    const parent = getParentSubPath(clean)
+    const name = getBaseName(clean)
+    const res = createSubfolderInState(folders, documents, folderId, parent, name)
+    if (!res.ok) {
+      notify(res.error, 'error')
+      return res
     }
+    setFolders(res.folders)
+    saveFolders(res.folders)
+    notify(`已新建文件夹「${getBaseName(res.createdPath)}」`, 'success')
+    return { ok: true, createdPath: res.createdPath }
+  }
 
-    setFolders((prev) => {
-      const next = prev.map((f) => {
-        if (f.id !== folderId) return f
-        const remapped = Array.from(new Set((f.subfolders ?? []).map(remap).filter(Boolean)))
-        return { ...f, subfolders: remapped }
-      })
-      saveFolders(next)
-      return next
-    })
+  const handleRenameSubfolder = (
+    folderId: string,
+    oldSubPath: string,
+    newSubPathOrName: string,
+  ): { ok: true; newSubPath: string } | { ok: false; error: string } => {
+    const nextName = getBaseName(newSubPathOrName)
+    const res = renameSubfolderInState(folders, documents, folderId, oldSubPath, nextName)
+    if (!res.ok) {
+      notify(res.error, 'error')
+      return res
+    }
+    setFolders(res.folders)
+    saveFolders(res.folders)
+    setDocuments(res.documents)
+    persistDocMetaPatches(res.docPatches)
+    notify('已重命名文件夹', 'success')
+    return { ok: true, newSubPath: res.newSubPath }
+  }
 
-    const overridePatch: Record<string, Partial<DocOverride>> = {}
-    setDocuments((prev) =>
-      prev.map((d) => {
-        if (d.folderId !== folderId) return d
-        const nextSub = remap(d.subPath)
-        if (nextSub !== (d.subPath || '')) {
-          overridePatch[d.id] = { subPath: nextSub }
-          return { ...d, subPath: nextSub }
-        }
-        return d
-      }),
+  const handleMoveSubfolder = (
+    sourceFolderId: string,
+    sourceSubPath: string,
+    targetFolderId: string,
+    targetParentSubPath: string,
+  ): { ok: true; newSubPath: string } | { ok: false; error: string } => {
+    const res = moveSubfolderInState(
+      folders,
+      documents,
+      sourceFolderId,
+      sourceSubPath,
+      targetFolderId,
+      targetParentSubPath,
     )
-    if (Object.keys(overridePatch).length > 0) patchDocOverrides(overridePatch)
-    notify('已重命名子目录', 'success')
+    if (!res.ok) {
+      notify(res.error, 'error')
+      return res
+    }
+    setFolders(res.folders)
+    saveFolders(res.folders)
+    setDocuments(res.documents)
+    persistDocMetaPatches(res.docPatches)
+    const targetName = folders.find((f) => f.id === targetFolderId)?.name ?? '目标课程'
+    const locLabel = res.newSubPath ? `${targetName}/${res.newSubPath}` : targetName
+    notify(`已移动文件夹至「${locLabel}」`, 'success')
+    return { ok: true, newSubPath: res.newSubPath }
   }
 
-  const handleDeleteSubfolder = (folderId: string, targetSubPath: string) => {
-    const matches = (p?: string) => {
-      const clean = (p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-      return clean === targetSubPath || clean.startsWith(`${targetSubPath}/`)
+  const handleDeleteSubfolder = (folderId: string, targetSubPath: string): boolean => {
+    const res = deleteSubfolderInState(folders, documents, folderId, targetSubPath)
+    if (!res.ok) {
+      notify(res.error, 'error')
+      return false
     }
-
-    setFolders((prev) => {
-      const next = prev.map((f) => {
-        if (f.id !== folderId) return f
-        return { ...f, subfolders: (f.subfolders ?? []).filter((sp) => !matches(sp)) }
-      })
-      saveFolders(next)
-      return next
-    })
-
-    const doomedIds = documents
-      .filter((d) => d.folderId === folderId && matches(d.subPath))
-      .map((d) => d.id)
-    if (doomedIds.length > 0) {
-      handleDeleteDocs(doomedIds)
+    setFolders(res.folders)
+    saveFolders(res.folders)
+    if (res.removedDocIds.length > 0) {
+      handleDeleteDocs(res.removedDocIds)
     } else {
-      notify('已删除子目录', 'info')
+      notify('已删除文件夹', 'info')
     }
+    return true
   }
 
   const handleUpdateFolder = (folderId: string, patch: Partial<CourseFolder>) => {
@@ -755,27 +783,183 @@ export function App() {
   }, [])
 
   const handleRenameDoc = (docId: string, title: string) => {
-    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, title } : d)))
-    setOpenTabs((prev) => prev.map((t) => (t.docId === docId ? { ...t, title } : t)))
-    patchDocOverrides({ [docId]: { title } })
+    const clean = title.trim()
+    if (!clean) return
+    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, title: clean } : d)))
+    setOpenTabs((prev) => prev.map((t) => (t.docId === docId ? { ...t, title: clean } : t)))
+    persistDocMetaPatches({ [docId]: { title: clean } })
     notify('已重命名', 'success')
   }
 
   const handleMoveDocs = (docIds: string[], targetFolderId: string, targetSubPath = '') => {
-    const idSet = new Set(docIds)
-    const cleanSub = targetSubPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    setDocuments((prev) =>
-      prev.map((d) =>
-        idSet.has(d.id) ? { ...d, folderId: targetFolderId, subPath: cleanSub } : d,
-      ),
-    )
-    const patches: Record<string, Partial<DocOverride>> = {}
-    for (const id of docIds) patches[id] = { folderId: targetFolderId, subPath: cleanSub }
-    patchDocOverrides(patches)
+    const res = moveDocumentsInState(folders, documents, docIds, targetFolderId, targetSubPath)
+    if (!res.ok) {
+      notify(res.error, 'error')
+      return
+    }
+    setFolders(res.folders)
+    saveFolders(res.folders)
+    setDocuments(res.documents)
+    persistDocMetaPatches(res.docPatches)
     const targetName = folders.find((f) => f.id === targetFolderId)?.name ?? '目标课程'
+    const cleanSub = normalizeSubPath(targetSubPath)
     const locLabel = cleanSub ? `${targetName}/${cleanSub}` : targetName
     notify(`已移动 ${docIds.length} 个文件至「${locLabel}」`, 'success')
   }
+
+  const handleCreateBlankDoc = async (
+    folderId: string,
+    subPath: string,
+    desiredTitle: string,
+    kind: 'markdown' | 'text' = 'markdown',
+    initialContent = '',
+  ): Promise<DocumentItem | null> => {
+    const cleanSub = normalizeSubPath(subPath)
+    const siblingTitles = documents
+      .filter((d) => d.folderId === folderId && normalizeSubPath(d.subPath) === cleanSub)
+      .map((d) => d.title)
+    const baseName = desiredTitle.trim() || (kind === 'markdown' ? '新建文档' : '新建文本文档')
+    const uniqueTitle = resolveUniqueName(siblingTitles, baseName)
+    const ext = kind === 'markdown' ? '.md' : '.txt'
+    const fileName = uniqueTitle.toLowerCase().endsWith(ext) ? uniqueTitle : `${uniqueTitle}${ext}`
+    const mime = kind === 'markdown' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'
+    const file = new File([initialContent], fileName, { type: mime })
+    const objectUrl = URL.createObjectURL(file)
+    const docId = `local-${Date.now()}-${Math.floor(Math.random() * 10000)}`
+    const doc: DocumentItem = {
+      id: docId,
+      folderId,
+      subPath: cleanSub,
+      title: uniqueTitle,
+      fileName,
+      kind,
+      url: objectUrl,
+      objectUrl,
+      sizeBytes: file.size,
+      isLocalUpload: true,
+      rawText: initialContent,
+      extractedPages: { 1: initialContent },
+      ingestStatus: 'ready',
+      ingestMessage: '就绪',
+    }
+    await saveUploadedDocument(doc, file)
+    setLocalFileMap((prev) => ({ ...prev, [docId]: file }))
+    setDocuments((prev) => [doc, ...prev])
+    if (cleanSub) {
+      setFolders((prev) => {
+        const next = prev.map((f) =>
+          f.id === folderId
+            ? { ...f, subfolders: Array.from(new Set([...(f.subfolders ?? []), cleanSub])) }
+            : f,
+        )
+        saveFolders(next)
+        return next
+      })
+    }
+    handleOpenDoc(doc)
+    notify(`已新建「${fileName}」`, 'success')
+    return doc
+  }
+
+  const handleDuplicateDocs = async (
+    docIds: string[],
+    targetFolderId: string,
+    targetSubPath = '',
+  ) => {
+    const cleanSub = normalizeSubPath(targetSubPath)
+    const existingTitles = documents
+      .filter((d) => d.folderId === targetFolderId && normalizeSubPath(d.subPath) === cleanSub)
+      .map((d) => d.title)
+    const newDocs: DocumentItem[] = []
+    const newFiles: Record<string, File> = {}
+
+    for (const id of docIds) {
+      const src = documents.find((d) => d.id === id)
+      if (!src) continue
+      const uniqueTitle = resolveUniqueName(existingTitles, src.title)
+      existingTitles.push(uniqueTitle)
+      const extMatch = /\.[^.]+$/.exec(src.fileName)
+      const ext = extMatch ? extMatch[0] : src.kind === 'markdown' ? '.md' : ''
+      const fileName = uniqueTitle.endsWith(ext) ? uniqueTitle : `${uniqueTitle}${ext}`
+
+      let file: File | null = localFileMap[src.id] ?? null
+      if (file) {
+        file = new File([file], fileName, { type: file.type || 'application/octet-stream' })
+      } else if (src.rawText !== undefined) {
+        file = new File([src.rawText], fileName, { type: 'text/plain;charset=utf-8' })
+      } else if (src.url) {
+        try {
+          const resp = await fetch(src.url)
+          if (resp.ok) {
+            const blob = await resp.blob()
+            file = new File([blob], fileName, { type: blob.type || 'application/octet-stream' })
+          }
+        } catch {
+          // Ignore fetch failure
+        }
+      }
+      if (!file) continue
+
+      const newId = `local-${Date.now()}-${Math.floor(Math.random() * 100000)}`
+      const objectUrl = URL.createObjectURL(file)
+      const cloned: DocumentItem = {
+        ...src,
+        id: newId,
+        folderId: targetFolderId,
+        subPath: cleanSub,
+        title: uniqueTitle,
+        fileName,
+        url: objectUrl,
+        objectUrl,
+        sizeBytes: file.size,
+        isLocalUpload: true,
+      }
+      await saveUploadedDocument(cloned, file)
+      newDocs.push(cloned)
+      newFiles[newId] = file
+    }
+
+    if (newDocs.length > 0) {
+      setLocalFileMap((prev) => ({ ...prev, ...newFiles }))
+      setDocuments((prev) => [...newDocs, ...prev])
+      if (cleanSub) {
+        setFolders((prev) => {
+          const next = prev.map((f) =>
+            f.id === targetFolderId
+              ? { ...f, subfolders: Array.from(new Set([...(f.subfolders ?? []), cleanSub])) }
+              : f,
+          )
+          saveFolders(next)
+          return next
+        })
+      }
+      notify(`已粘贴 ${newDocs.length} 个文件副本`, 'success')
+    }
+  }
+
+  const handleSaveTextDocContent = useCallback(
+    (docId: string, content: string) => {
+      const target = documents.find((d) => d.id === docId)
+      const sizeBytes = new Blob([content]).size
+      const patch: Partial<DocumentItem> = {
+        rawText: content,
+        extractedPages: { 1: content },
+        sizeBytes,
+        ingestStatus: 'ready',
+      }
+      setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, ...patch } : d)))
+      if (target) {
+        const mime =
+          target.kind === 'markdown' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'
+        const updatedFile = new File([content], target.fileName, { type: mime })
+        setLocalFileMap((prev) => ({ ...prev, [docId]: updatedFile }))
+        void saveUploadedDocument({ ...target, ...patch }, updatedFile)
+      } else {
+        void updateUploadedDocumentMeta(docId, patch)
+      }
+    },
+    [documents],
+  )
 
   const handleDeleteDocs = (docIds: string[]) => {
     const idSet = new Set(docIds)
@@ -1231,7 +1415,10 @@ export function App() {
             onDeleteFolder={handleDeleteFolder}
             onCreateSubfolder={handleCreateSubfolder}
             onRenameSubfolder={handleRenameSubfolder}
+            onMoveSubfolder={handleMoveSubfolder}
             onDeleteSubfolder={handleDeleteSubfolder}
+            onCreateBlankDoc={handleCreateBlankDoc}
+            onDuplicateDocs={handleDuplicateDocs}
             onOpenDoc={handleOpenDoc}
             onRenameDoc={handleRenameDoc}
             onMoveDocs={handleMoveDocs}
@@ -1288,6 +1475,7 @@ export function App() {
                 settings={settings}
                 backendHealth={backendHealth}
                 onUpdateDocument={updateDocument}
+                onSaveTextDocContent={handleSaveTextDocContent}
                 onChangeAnnotations={handleChangeAnnotations}
                 onOpenSettings={() => setActiveView({ type: 'settings' })}
                 onNotify={notify}

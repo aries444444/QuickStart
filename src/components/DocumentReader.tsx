@@ -93,6 +93,7 @@ interface DocumentReaderProps {
   settings: AppSettings
   backendHealth: BackendHealth
   onUpdateDocument: (docId: string, patch: Partial<DocumentItem>) => void
+  onSaveTextDocContent?: (docId: string, content: string) => void
   onChangeAnnotations: (docId: string, next: DocumentAnnotation[]) => void
   onOpenSettings: () => void
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void
@@ -277,6 +278,7 @@ export function DocumentReader({
   settings,
   backendHealth,
   onUpdateDocument,
+  onSaveTextDocContent,
   onChangeAnnotations,
   onOpenSettings,
   onNotify,
@@ -309,6 +311,8 @@ export function DocumentReader({
   const [sidebarScope, setSidebarScope] = useState<'page' | 'all'>('all')
   const [colorFilter, setColorFilter] = useState<HighlightColor | 'all'>('all')
   const [flashAnnId, setFlashAnnId] = useState<string | null>(null)
+  const [editingTextDoc, setEditingTextDoc] = useState(false)
+  const [textDocDraft, setTextDocDraft] = useState('')
 
   // Popovers & region drag box (for images / scanned pages)
   const [translatePopover, setTranslatePopover] = useState<TranslatePopoverState | null>(null)
@@ -1211,12 +1215,41 @@ export function DocumentReader({
     )
   }
 
+  const isEditableTextDoc = activeDoc.kind === 'markdown' || activeDoc.kind === 'text'
+
+  const saveEditedTextDoc = () => {
+    if (!isEditableTextDoc) return
+    if (onSaveTextDocContent) {
+      onSaveTextDocContent(activeDoc.id, textDocDraft)
+    } else {
+      onUpdateDocument(activeDoc.id, {
+        rawText: textDocDraft,
+        extractedPages: { 1: textDocDraft },
+        sizeBytes: new Blob([textDocDraft]).size,
+        ingestStatus: 'ready',
+      })
+    }
+    setEditingTextDoc(false)
+    onNotify('文档已保存', 'success')
+  }
+
   const textBodyForCurrentDoc = useMemo(() => {
     if (!activeDoc) return ''
     if (activeDoc.extractedPages?.[pageNumber]) return activeDoc.extractedPages[pageNumber]
     if (activeDoc.rawText) return activeDoc.rawText
     return ''
   }, [activeDoc, pageNumber])
+
+  // Auto-reset text editor state when switching documents; auto-edit newly created empty text docs
+  useEffect(() => {
+    if (!isEditableTextDoc) {
+      setEditingTextDoc(false)
+      return
+    }
+    const initialBody = activeDoc.rawText ?? activeDoc.extractedPages?.[1] ?? ''
+    setTextDocDraft(initialBody)
+    setEditingTextDoc(initialBody.trim().length === 0)
+  }, [activeDoc.id, isEditableTextDoc])
 
   const activeMeta = activeDoc ? getDocumentKindMeta(activeDoc.kind) : null
 
@@ -1323,6 +1356,27 @@ export function DocumentReader({
 
         {/* Page, Zoom, and Annotations Sidebar Toggle */}
         <div className="flex items-center gap-1.5">
+          {isEditableTextDoc && (
+            <button
+              type="button"
+              onClick={() => {
+                if (editingTextDoc) {
+                  saveEditedTextDoc()
+                } else {
+                  setTextDocDraft(textBodyForCurrentDoc)
+                  setEditingTextDoc(true)
+                }
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                editingTextDoc
+                  ? 'border-zinc-100 bg-zinc-100 text-zinc-950 hover:bg-white'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700 hover:text-white'
+              }`}
+              title={editingTextDoc ? '保存文档 (Ctrl+S)' : '编辑文本内容'}
+            >
+              {editingTextDoc ? '保存' : '编辑'}
+            </button>
+          )}
           {numPages > 1 && (
             <div className="flex items-center gap-0.5 rounded-xl border border-slate-800 bg-slate-900 px-1 py-1 text-xs">
               <button
@@ -1564,18 +1618,47 @@ export function DocumentReader({
                 />
               )}
             </div>
-          ) : textBodyForCurrentDoc ? (
+          ) : isEditableTextDoc && editingTextDoc ? (
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col rounded-2xl border border-zinc-800 bg-zinc-900/55 p-6 shadow-xl">
+              <textarea
+                autoFocus
+                value={textDocDraft}
+                onChange={(e) => setTextDocDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                    e.preventDefault()
+                    saveEditedTextDoc()
+                  }
+                }}
+                placeholder="在此输入文档正文（支持 Markdown，Ctrl+S 保存）…"
+                className="min-h-[65vh] w-full flex-1 resize-none bg-transparent font-mono text-[13.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 outline-none"
+              />
+            </div>
+          ) : textBodyForCurrentDoc || isEditableTextDoc ? (
             /* Markdown / TXT / Backend-Parsed Office & EPUB Surface with In-Place Color Highlights */
             <div
               ref={textContainerRef}
               className="mx-auto w-full max-w-3xl cursor-text select-text rounded-2xl border border-slate-800/90 bg-slate-900/55 p-8 shadow-xl"
             >
-              <HighlightedTextSurface
-                text={textBodyForCurrentDoc}
-                annotations={pageAnnotations}
-                flashAnnotationId={flashAnnId}
-                onClickAnnotation={openEditAnnotation}
-              />
+              {textBodyForCurrentDoc ? (
+                <HighlightedTextSurface
+                  text={textBodyForCurrentDoc}
+                  annotations={pageAnnotations}
+                  flashAnnotationId={flashAnnId}
+                  onClickAnnotation={openEditAnnotation}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTextDocDraft('')
+                    setEditingTextDoc(true)
+                  }}
+                  className="text-xs text-zinc-500 hover:text-zinc-300"
+                >
+                  空白文档，点击开始编辑…
+                </button>
+              )}
             </div>
           ) : (
             /* Office / EPUB waiting for Codex backend auto-ingest */

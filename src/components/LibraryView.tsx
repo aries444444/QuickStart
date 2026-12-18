@@ -1,11 +1,16 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Bold,
   BookOpen,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
   Download,
   Edit2,
   FileCode2,
@@ -31,6 +36,7 @@ import {
   Plus,
   Presentation,
   Quote,
+  Scissors,
   Search,
   Sigma,
   StickyNote,
@@ -44,6 +50,20 @@ import {
 } from '../lib/documents'
 import { exportNoteAsPdf } from '../lib/convertToPdf'
 import { saveExportFile } from '../lib/export'
+import {
+  buildFolderTree,
+  collectAllSubfolders,
+  compareNaturalZh,
+  getBaseName,
+  getParentSubPath,
+  isSameOrDescendantPath,
+  joinSubPath,
+  normalizeSubPath,
+  remapPathAfterSubfolderDelete,
+  remapPathAfterSubfolderRename,
+  resolveUniqueName,
+  type FolderTreeNode,
+} from '../lib/folderHierarchy'
 import { BUILTIN_DISCIPLINE_GLOSSARY, COURSE_DISCIPLINES, getDisciplineMeta } from '../lib/glossary'
 import { HIGHLIGHT_COLORS } from '../lib/storage'
 import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
@@ -69,9 +89,30 @@ interface LibraryViewProps {
   onOpenCreateCourseModal: () => void
   onUpdateFolder: (folderId: string, patch: Partial<CourseFolder>) => void
   onDeleteFolder: (folderId: string) => void
-  onCreateSubfolder: (folderId: string, fullSubPath: string) => void
-  onRenameSubfolder: (folderId: string, oldSubPath: string, newSubPath: string) => void
-  onDeleteSubfolder: (folderId: string, targetSubPath: string) => void
+  onCreateSubfolder: (
+    folderId: string,
+    fullSubPath: string,
+  ) => { ok: true; createdPath: string } | { ok: false; error: string }
+  onRenameSubfolder: (
+    folderId: string,
+    oldSubPath: string,
+    newSubPath: string,
+  ) => { ok: true; newSubPath: string } | { ok: false; error: string }
+  onMoveSubfolder: (
+    sourceFolderId: string,
+    sourceSubPath: string,
+    targetFolderId: string,
+    targetParentSubPath: string,
+  ) => { ok: true; newSubPath: string } | { ok: false; error: string }
+  onDeleteSubfolder: (folderId: string, targetSubPath: string) => boolean
+  onCreateBlankDoc: (
+    folderId: string,
+    subPath: string,
+    title: string,
+    kind?: 'markdown' | 'text',
+    initialContent?: string,
+  ) => Promise<DocumentItem | null>
+  onDuplicateDocs: (docIds: string[], targetFolderId: string, targetSubPath?: string) => Promise<void>
   onOpenDoc: (item: DocumentItem) => void
   onRenameDoc: (docId: string, title: string) => void
   onMoveDocs: (docIds: string[], targetFolderId: string, targetSubPath?: string) => void
@@ -93,6 +134,24 @@ interface LibraryViewProps {
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void
 }
 
+const EXPLORER_DRAG_MIME = 'application/x-qs-explorer'
+
+interface ExplorerClipboard {
+  mode: 'cut' | 'copy'
+  folderId: string
+  docIds: string[]
+  subPaths: string[]
+}
+
+interface ExplorerContextMenu {
+  x: number
+  y: number
+  target:
+    | { kind: 'blank' }
+    | { kind: 'subfolder'; fullPath: string; name: string; fileCount: number }
+    | { kind: 'doc'; doc: DocumentItem }
+}
+
 function FormatIcon({ kind, className }: { kind: DocumentKind; className?: string }) {
   switch (kind) {
     case 'image':
@@ -109,18 +168,6 @@ function FormatIcon({ kind, className }: { kind: DocumentKind; className?: strin
     default:
       return <FileText className={className} />
   }
-}
-
-function normalizePath(p?: string): string {
-  return (p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-}
-
-function joinPath(base: string, child: string): string {
-  const b = normalizePath(base)
-  const c = normalizePath(child)
-  if (!b) return c
-  if (!c) return b
-  return `${b}/${c}`
 }
 
 function formatShortTime(iso: string): string {
@@ -147,7 +194,10 @@ export function LibraryView({
   onDeleteFolder,
   onCreateSubfolder,
   onRenameSubfolder,
+  onMoveSubfolder,
   onDeleteSubfolder,
+  onCreateBlankDoc,
+  onDuplicateDocs,
   onOpenDoc,
   onRenameDoc,
   onMoveDocs,
@@ -168,6 +218,30 @@ export function LibraryView({
   const [kindFilter, setKindFilter] = useState<string>('ALL')
   const [sortBy, setSortBy] = useState<'name' | 'annotations' | 'size'>('name')
   const [isDragging, setIsDragging] = useState(false)
+
+  // Windows Explorer navigation history, tree expansion, clipboard, context menu & dropdowns
+  const [navHistory, setNavHistory] = useState<Array<{ folderId: string; subPath: string }>>(() =>
+    activeFolderId ? [{ folderId: activeFolderId, subPath: '' }] : [],
+  )
+  const [navIndex, setNavIndex] = useState(0)
+  const [expandedTreeKeys, setExpandedTreeKeys] = useState<Set<string>>(() =>
+    activeFolderId ? new Set([`course:${activeFolderId}`]) : new Set(),
+  )
+  const [selectedSubPaths, setSelectedSubPaths] = useState<Set<string>>(new Set())
+  const [clipboard, setClipboard] = useState<ExplorerClipboard | null>(null)
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<ExplorerContextMenu | null>(null)
+  const [newMenuOpen, setNewMenuOpen] = useState(false)
+  const [importMenuOpen, setImportMenuOpen] = useState(false)
+  const [creatingDocKind, setCreatingDocKind] = useState<'markdown' | 'text' | null>(null)
+  const [newDocName, setNewDocName] = useState('')
+  const [confirmDeleteSubfolder, setConfirmDeleteSubfolder] = useState<{
+    folderId: string
+    fullPath: string
+    name: string
+    fileCount: number
+    subCount: number
+  } | null>(null)
 
   // Course notes management state
   const [noteQuery, setNoteQuery] = useState('')
@@ -214,6 +288,16 @@ export function LibraryView({
     () => (activeFolder ? notes.filter((n) => n.folderId === activeFolder.id) : []),
     [activeFolder, notes],
   )
+
+  // Precompute recursive folder tree for every course (left Explorer navigation pane)
+  const courseTrees = useMemo(() => {
+    const map = new Map<string, FolderTreeNode[]>()
+    for (const f of folders) {
+      map.set(f.id, buildFolderTree(f, documents))
+    }
+    return map
+  }, [folders, documents])
+
   const filteredNotes = useMemo(() => {
     const q = noteQuery.trim().toLowerCase()
     return folderNotes
@@ -260,41 +344,31 @@ export function LibraryView({
     noteEditorRef.current?.insertFormat(prefix, suffix, placeholder)
   }
 
-  // Compute all known subfolder paths inside the active course (from both docs and explicit subfolders)
-  const allSubfolderPaths = useMemo(() => {
-    const set = new Set<string>()
-    const addAncestors = (p: string) => {
-      const clean = normalizePath(p)
-      if (!clean) return
-      const parts = clean.split('/')
-      for (let i = 1; i <= parts.length; i++) {
-        set.add(parts.slice(0, i).join('/'))
-      }
-    }
-    for (const sf of activeFolder?.subfolders ?? []) addAncestors(sf)
-    for (const doc of folderDocs) {
-      if (doc.subPath) addAncestors(doc.subPath)
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'))
-  }, [activeFolder?.subfolders, folderDocs])
+  // Compute all known subfolder paths inside the active course (using tested folderHierarchy engine)
+  const allSubfolderPaths = useMemo(
+    () => (activeFolder ? collectAllSubfolders(activeFolder, folderDocs) : []),
+    [activeFolder, folderDocs],
+  )
 
   // Direct child subfolders of `currentSubPath`
   const directChildFolders = useMemo(() => {
     if (viewMode === 'flat' || query.trim() || kindFilter !== 'ALL') return []
-    const prefix = normalizePath(currentSubPath)
-    const children: Array<{ name: string; fullPath: string; fileCount: number }> = []
+    const prefix = normalizeSubPath(currentSubPath)
+    const children: Array<{ name: string; fullPath: string; fileCount: number; subCount: number }> =
+      []
 
     for (const fullPath of allSubfolderPaths) {
-      const parent = fullPath.includes('/') ? fullPath.slice(0, fullPath.lastIndexOf('/')) : ''
-      if (parent !== prefix) continue
-      const name = fullPath.includes('/') ? fullPath.slice(fullPath.lastIndexOf('/') + 1) : fullPath
-      const fileCount = folderDocs.filter((d) => {
-        const dp = normalizePath(d.subPath)
-        return dp === fullPath || dp.startsWith(`${fullPath}/`)
-      }).length
-      children.push({ name, fullPath, fileCount })
+      if (getParentSubPath(fullPath) !== prefix) continue
+      const name = getBaseName(fullPath)
+      const fileCount = folderDocs.filter((d) =>
+        isSameOrDescendantPath(normalizeSubPath(d.subPath), fullPath),
+      ).length
+      const subCount = allSubfolderPaths.filter(
+        (sp) => sp !== fullPath && isSameOrDescendantPath(sp, fullPath),
+      ).length
+      children.push({ name, fullPath, fileCount, subCount })
     }
-    return children
+    return children.sort((a, b) => compareNaturalZh(a.name, b.name))
   }, [allSubfolderPaths, currentSubPath, folderDocs, kindFilter, query, viewMode])
 
   const kindOptions = ['ALL', ...Array.from(new Set(folderDocs.map((d) => d.kind)))]
@@ -303,17 +377,17 @@ export function LibraryView({
   const filteredDocs = useMemo(() => {
     const q = query.trim().toLowerCase()
     const isFilteringGlobally = viewMode === 'flat' || Boolean(q) || kindFilter !== 'ALL'
-    const curr = normalizePath(currentSubPath)
+    const curr = normalizeSubPath(currentSubPath)
 
     return folderDocs
       .filter((doc) => {
-        if (!isFilteringGlobally && normalizePath(doc.subPath) !== curr) return false
+        if (!isFilteringGlobally && normalizeSubPath(doc.subPath) !== curr) return false
         const matchKind = kindFilter === 'ALL' || doc.kind === kindFilter
         const matchQuery =
           !q ||
           doc.title.toLowerCase().includes(q) ||
           doc.fileName.toLowerCase().includes(q) ||
-          normalizePath(doc.subPath).toLowerCase().includes(q)
+          normalizeSubPath(doc.subPath).toLowerCase().includes(q)
         return matchKind && matchQuery
       })
       .sort((a, b) => {
@@ -321,12 +395,12 @@ export function LibraryView({
           return (annotationsMap[b.id]?.length ?? 0) - (annotationsMap[a.id]?.length ?? 0)
         }
         if (sortBy === 'size') return b.sizeBytes - a.sizeBytes
-        return a.title.localeCompare(b.title, 'zh-CN')
+        return compareNaturalZh(a.title, b.title)
       })
   }, [annotationsMap, currentSubPath, folderDocs, kindFilter, query, sortBy, viewMode])
 
   const breadcrumbSegments = useMemo(() => {
-    const clean = normalizePath(currentSubPath)
+    const clean = normalizeSubPath(currentSubPath)
     if (!clean) return []
     const parts = clean.split('/')
     return parts.map((name, idx) => ({
@@ -335,12 +409,94 @@ export function LibraryView({
     }))
   }, [currentSubPath])
 
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set())
+    setSelectedSubPaths(new Set())
+  }, [])
+
+  const expandAncestorsInTree = useCallback((folderId: string, subPath: string) => {
+    setExpandedTreeKeys((prev) => {
+      const next = new Set(prev)
+      next.add(`course:${folderId}`)
+      const clean = normalizeSubPath(subPath)
+      if (clean) {
+        const parts = clean.split('/')
+        for (let i = 1; i <= parts.length; i++) {
+          next.add(`sub:${folderId}:${parts.slice(0, i).join('/')}`)
+        }
+      }
+      return next
+    })
+  }, [])
+
+  const navigateTo = useCallback(
+    (targetFolderId: string, targetSubPath: string, opts?: { pushHistory?: boolean }) => {
+      const clean = normalizeSubPath(targetSubPath)
+      if (targetFolderId !== activeFolder?.id) {
+        onSelectFolder(targetFolderId)
+        setKindFilter('ALL')
+        setSelectedNoteIds(new Set())
+        setActiveNoteId(null)
+        setEditingFolder(false)
+      }
+      setSubTab('files')
+      setViewMode('tree')
+      setCurrentSubPath(clean)
+      clearSelection()
+      setCreatingSubfolder(false)
+      setCreatingDocKind(null)
+      expandAncestorsInTree(targetFolderId, clean)
+
+      if (opts?.pushHistory !== false) {
+        setNavHistory((prev) => {
+          const curr = prev[navIndex]
+          if (curr && curr.folderId === targetFolderId && curr.subPath === clean) return prev
+          const truncated = prev.slice(0, navIndex + 1)
+          const next = [...truncated, { folderId: targetFolderId, subPath: clean }].slice(-40)
+          setNavIndex(next.length - 1)
+          return next
+        })
+      }
+    },
+    [activeFolder?.id, clearSelection, expandAncestorsInTree, navIndex, onSelectFolder],
+  )
+
+  const canGoBack = navIndex > 0
+  const canGoForward = navIndex < navHistory.length - 1
+  const canGoUp = normalizeSubPath(currentSubPath).length > 0
+
+  const goBack = useCallback(() => {
+    if (navIndex <= 0) return
+    const target = navHistory[navIndex - 1]
+    if (!target) return
+    setNavIndex(navIndex - 1)
+    navigateTo(target.folderId, target.subPath, { pushHistory: false })
+  }, [navHistory, navIndex, navigateTo])
+
+  const goForward = useCallback(() => {
+    if (navIndex >= navHistory.length - 1) return
+    const target = navHistory[navIndex + 1]
+    if (!target) return
+    setNavIndex(navIndex + 1)
+    navigateTo(target.folderId, target.subPath, { pushHistory: false })
+  }, [navHistory, navIndex, navigateTo])
+
+  const goUp = useCallback(() => {
+    if (!activeFolder || !canGoUp) return
+    navigateTo(activeFolder.id, getParentSubPath(currentSubPath))
+  }, [activeFolder, canGoUp, currentSubPath, navigateTo])
+
+  const totalSelectedCount = selectedIds.size + selectedSubPaths.size
   const allFilteredSelected =
     filteredDocs.length > 0 && filteredDocs.every((d) => selectedIds.has(d.id))
 
   const toggleSelectAll = () => {
-    if (allFilteredSelected) setSelectedIds(new Set())
-    else setSelectedIds(new Set(filteredDocs.map((d) => d.id)))
+    if (allFilteredSelected && selectedSubPaths.size === directChildFolders.length) {
+      clearSelection()
+    } else {
+      setSelectedIds(new Set(filteredDocs.map((d) => d.id)))
+      setSelectedSubPaths(new Set(directChildFolders.map((s) => s.fullPath)))
+    }
   }
 
   const toggleSelectOne = (docId: string) => {
@@ -348,6 +504,15 @@ export function LibraryView({
       const next = new Set(prev)
       if (next.has(docId)) next.delete(docId)
       else next.add(docId)
+      return next
+    })
+  }
+
+  const toggleSelectSubfolder = (fullPath: string) => {
+    setSelectedSubPaths((prev) => {
+      const next = new Set(prev)
+      if (next.has(fullPath)) next.delete(fullPath)
+      else next.add(fullPath)
       return next
     })
   }
@@ -370,36 +535,375 @@ export function LibraryView({
     setEditingFolder(false)
   }
 
+  const startCreateSubfolder = useCallback(() => {
+    if (!activeFolder) return
+    const existingNames = directChildFolders.map((c) => c.name)
+    setSubTab('files')
+    setViewMode('tree')
+    setCreatingDocKind(null)
+    setNewMenuOpen(false)
+    setNewSubfolderName(resolveUniqueName(existingNames, '新建文件夹'))
+    setCreatingSubfolder(true)
+  }, [activeFolder, directChildFolders])
+
   const commitCreateSubfolder = () => {
     if (!activeFolder) return
-    const cleanName = newSubfolderName.trim().replace(/[\\/]+/g, '')
-    if (!cleanName) return
-    const fullPath = joinPath(currentSubPath, cleanName)
-    onCreateSubfolder(activeFolder.id, fullPath)
-    setNewSubfolderName('')
-    setCreatingSubfolder(false)
+    const cleanName = newSubfolderName.trim()
+    if (!cleanName) {
+      setCreatingSubfolder(false)
+      return
+    }
+    const fullPath = joinSubPath(currentSubPath, cleanName)
+    const res = onCreateSubfolder(activeFolder.id, fullPath)
+    if (res.ok) {
+      expandAncestorsInTree(activeFolder.id, currentSubPath)
+      setNewSubfolderName('')
+      setCreatingSubfolder(false)
+    }
+  }
+
+  const startCreateBlankDoc = useCallback(
+    (kind: 'markdown' | 'text') => {
+      if (!activeFolder) return
+      const existingTitles = filteredDocs.map((d) => d.title)
+      const base = kind === 'markdown' ? '新建文档' : '新建文本文档'
+      setSubTab('files')
+      setViewMode('tree')
+      setCreatingSubfolder(false)
+      setNewMenuOpen(false)
+      setNewDocName(resolveUniqueName(existingTitles, base))
+      setCreatingDocKind(kind)
+    },
+    [activeFolder, filteredDocs],
+  )
+
+  const commitCreateBlankDoc = async () => {
+    if (!activeFolder || !creatingDocKind) return
+    const title = newDocName.trim()
+    const kind = creatingDocKind
+    setCreatingDocKind(null)
+    setNewDocName('')
+    if (!title) return
+    await onCreateBlankDoc(activeFolder.id, currentSubPath, title, kind, '')
   }
 
   const commitRenameSubfolder = (oldFullPath: string) => {
     if (!activeFolder) return
-    const cleanName = editingSubfolderName.trim().replace(/[\\/]+/g, '')
+    const cleanName = editingSubfolderName.trim()
     if (cleanName) {
-      const parent = oldFullPath.includes('/')
-        ? oldFullPath.slice(0, oldFullPath.lastIndexOf('/'))
-        : ''
-      const newFullPath = joinPath(parent, cleanName)
-      if (newFullPath !== oldFullPath) {
-        onRenameSubfolder(activeFolder.id, oldFullPath, newFullPath)
+      const res = onRenameSubfolder(activeFolder.id, oldFullPath, cleanName)
+      if (res.ok) {
+        setCurrentSubPath((prev) => remapPathAfterSubfolderRename(prev, oldFullPath, res.newSubPath))
+        setSelectedSubPaths((prev) => {
+          if (!prev.has(oldFullPath)) return prev
+          const next = new Set(prev)
+          next.delete(oldFullPath)
+          next.add(res.newSubPath)
+          return next
+        })
+        setEditingSubfolderPath(null)
       }
+      return
     }
     setEditingSubfolderPath(null)
   }
+
+  const requestDeleteSubfolder = useCallback(
+    (folderId: string, fullPath: string, name: string, fileCount: number, subCount: number) => {
+      if (fileCount === 0 && subCount === 0) {
+        if (onDeleteSubfolder(folderId, fullPath)) {
+          setCurrentSubPath((prev) => remapPathAfterSubfolderDelete(prev, fullPath))
+          setSelectedSubPaths((prev) => {
+            const next = new Set(prev)
+            next.delete(fullPath)
+            return next
+          })
+        }
+        return
+      }
+      setConfirmDeleteSubfolder({ folderId, fullPath, name, fileCount, subCount })
+    },
+    [onDeleteSubfolder],
+  )
 
   const commitDocRename = (docId: string) => {
     const trimmed = editingDocTitle.trim()
     if (trimmed) onRenameDoc(docId, trimmed)
     setEditingDocId(null)
   }
+
+  // Cut / Copy / Paste Clipboard (Windows Explorer semantics)
+  const handleCutSelection = useCallback(
+    (override?: { docIds?: string[]; subPaths?: string[] }) => {
+      if (!activeFolder) return
+      const docIds = override?.docIds ?? Array.from(selectedIds)
+      const subPaths = override?.subPaths ?? Array.from(selectedSubPaths)
+      if (docIds.length === 0 && subPaths.length === 0) return
+      setClipboard({ mode: 'cut', folderId: activeFolder.id, docIds, subPaths })
+      onNotify(`已剪切 ${docIds.length + subPaths.length} 项，前往目标目录按 Ctrl+V 粘贴`, 'info')
+    },
+    [activeFolder, onNotify, selectedIds, selectedSubPaths],
+  )
+
+  const handleCopySelection = useCallback(
+    (override?: { docIds?: string[] }) => {
+      if (!activeFolder) return
+      const docIds = override?.docIds ?? Array.from(selectedIds)
+      if (docIds.length === 0) {
+        if (selectedSubPaths.size > 0) {
+          onNotify('文件夹请使用剪切 (Ctrl+X) 或拖拽移动', 'info')
+        }
+        return
+      }
+      setClipboard({ mode: 'copy', folderId: activeFolder.id, docIds, subPaths: [] })
+      onNotify(`已复制 ${docIds.length} 个文件，按 Ctrl+V 粘贴副本`, 'info')
+    },
+    [activeFolder, onNotify, selectedIds, selectedSubPaths.size],
+  )
+
+  const handlePasteClipboard = useCallback(async () => {
+    if (!activeFolder || !clipboard) return
+    const targetSub = normalizeSubPath(currentSubPath)
+    if (clipboard.mode === 'copy') {
+      if (clipboard.docIds.length > 0) {
+        await onDuplicateDocs(clipboard.docIds, activeFolder.id, targetSub)
+      }
+      return
+    }
+    // Cut -> Move
+    let movedAny = false
+    for (const sp of clipboard.subPaths) {
+      const res = onMoveSubfolder(clipboard.folderId, sp, activeFolder.id, targetSub)
+      if (res.ok) {
+        movedAny = true
+        if (clipboard.folderId === activeFolder.id) {
+          setCurrentSubPath((prev) => remapPathAfterSubfolderRename(prev, sp, res.newSubPath))
+        }
+      }
+    }
+    if (clipboard.docIds.length > 0) {
+      onMoveDocs(clipboard.docIds, activeFolder.id, targetSub)
+      movedAny = true
+    }
+    if (movedAny) {
+      setClipboard(null)
+      clearSelection()
+    }
+  }, [
+    activeFolder,
+    clearSelection,
+    clipboard,
+    currentSubPath,
+    onDuplicateDocs,
+    onMoveDocs,
+    onMoveSubfolder,
+  ])
+
+  // Internal Drag-and-Drop onto any folder row, breadcrumb segment, or left tree node
+  const handleDropOnTarget = useCallback(
+    (targetFolderId: string, targetSubPath: string, dt: DataTransfer) => {
+      setDragOverKey(null)
+      setIsDragging(false)
+      const raw = dt.getData(EXPLORER_DRAG_MIME)
+      if (raw) {
+        try {
+          const payload = JSON.parse(raw) as
+            | { kind: 'docs'; docIds: string[] }
+            | { kind: 'subfolder'; sourceFolderId: string; sourceSubPath: string }
+          if (payload.kind === 'docs' && payload.docIds.length > 0) {
+            onMoveDocs(payload.docIds, targetFolderId, targetSubPath)
+            clearSelection()
+          } else if (payload.kind === 'subfolder') {
+            const res = onMoveSubfolder(
+              payload.sourceFolderId,
+              payload.sourceSubPath,
+              targetFolderId,
+              targetSubPath,
+            )
+            if (res.ok && payload.sourceFolderId === activeFolder?.id) {
+              setCurrentSubPath((prev) =>
+                remapPathAfterSubfolderRename(prev, payload.sourceSubPath, res.newSubPath),
+              )
+              clearSelection()
+            }
+          }
+          return
+        } catch {
+          // Ignore malformed internal drag payload
+        }
+      }
+      if (dt.files && dt.files.length > 0) {
+        onImportFiles(targetFolderId, dt.files, {
+          baseSubPath: targetSubPath,
+          stripRootFolder: false,
+        })
+      }
+    },
+    [activeFolder?.id, clearSelection, onImportFiles, onMoveDocs, onMoveSubfolder],
+  )
+
+  // Close floating menus on outside click or Escape
+  useEffect(() => {
+    if (!ctxMenu && !newMenuOpen && !importMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target?.closest('[data-explorer-menu]')) {
+        setCtxMenu(null)
+        setNewMenuOpen(false)
+        setImportMenuOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCtxMenu(null)
+        setNewMenuOpen(false)
+        setImportMenuOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ctxMenu, importMenuOpen, newMenuOpen])
+
+  // Windows Explorer Keyboard Shortcuts (active in Files tab when not typing in inputs)
+  useEffect(() => {
+    if (subTab !== 'files' || !activeFolder) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null
+      const inInput =
+        el &&
+        (el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA' ||
+          el.tagName === 'SELECT' ||
+          el.isContentEditable)
+      if (inInput) return
+
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault()
+        goBack()
+        return
+      }
+      if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault()
+        goForward()
+        return
+      }
+      if ((e.altKey && e.key === 'ArrowUp') || (!e.ctrlKey && !e.metaKey && e.key === 'Backspace')) {
+        if (canGoUp) {
+          e.preventDefault()
+          goUp()
+        }
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        startCreateSubfolder()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'x') {
+        if (selectedIds.size > 0 || selectedSubPaths.size > 0) {
+          e.preventDefault()
+          handleCutSelection()
+        }
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        if (selectedIds.size > 0 || selectedSubPaths.size > 0) {
+          e.preventDefault()
+          handleCopySelection()
+        }
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'v') {
+        if (clipboard) {
+          e.preventDefault()
+          void handlePasteClipboard()
+        }
+        return
+      }
+      if (e.key === 'F2') {
+        if (selectedSubPaths.size === 1 && selectedIds.size === 0) {
+          e.preventDefault()
+          const targetPath = Array.from(selectedSubPaths)[0]
+          setEditingSubfolderPath(targetPath)
+          setEditingSubfolderName(getBaseName(targetPath))
+        } else if (selectedIds.size === 1 && selectedSubPaths.size === 0) {
+          e.preventDefault()
+          const docId = Array.from(selectedIds)[0]
+          const doc = filteredDocs.find((d) => d.id === docId)
+          if (doc) {
+            setEditingDocId(doc.id)
+            setEditingDocTitle(doc.title)
+          }
+        }
+        return
+      }
+      if (e.key === 'Enter') {
+        if (selectedSubPaths.size === 1 && selectedIds.size === 0) {
+          e.preventDefault()
+          navigateTo(activeFolder.id, Array.from(selectedSubPaths)[0])
+        } else if (selectedIds.size === 1 && selectedSubPaths.size === 0) {
+          const doc = filteredDocs.find((d) => d.id === Array.from(selectedIds)[0])
+          if (doc) {
+            e.preventDefault()
+            onOpenDoc(doc)
+          }
+        }
+        return
+      }
+      if (e.key === 'Delete') {
+        if (selectedSubPaths.size === 1 && selectedIds.size === 0) {
+          e.preventDefault()
+          const targetPath = Array.from(selectedSubPaths)[0]
+          const sub = directChildFolders.find((c) => c.fullPath === targetPath)
+          if (sub) {
+            requestDeleteSubfolder(
+              activeFolder.id,
+              sub.fullPath,
+              sub.name,
+              sub.fileCount,
+              sub.subCount,
+            )
+          }
+        } else if (selectedIds.size > 0 && selectedSubPaths.size === 0) {
+          e.preventDefault()
+          onDeleteDocs(Array.from(selectedIds))
+          clearSelection()
+        }
+        return
+      }
+      if (e.key === 'Escape') {
+        setClipboard(null)
+        clearSelection()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    activeFolder,
+    canGoUp,
+    clearSelection,
+    clipboard,
+    directChildFolders,
+    filteredDocs,
+    goBack,
+    goForward,
+    goUp,
+    handleCopySelection,
+    handleCutSelection,
+    handlePasteClipboard,
+    navigateTo,
+    onDeleteDocs,
+    onOpenDoc,
+    requestDeleteSubfolder,
+    selectedIds,
+    selectedSubPaths,
+    startCreateSubfolder,
+    subTab,
+  ])
 
   const buildCourseAnnotationsMarkdown = (): string | null => {
     if (!activeFolder) return null
@@ -515,52 +1019,113 @@ export function LibraryView({
             <div className="p-4 text-center text-xs text-zinc-500">暂无课程</div>
           ) : (
             folders.map((folder) => {
-              const isActive = activeFolder?.id === folder.id
+              const isActiveCourse = activeFolder?.id === folder.id
+              const isCourseRootActive = isActiveCourse && !normalizeSubPath(currentSubPath)
               const count = documents.filter((d) => d.folderId === folder.id).length
+              const treeNodes = courseTrees.get(folder.id) ?? []
+              const courseTreeKey = `course:${folder.id}`
+              const isExpanded = expandedTreeKeys.has(courseTreeKey)
+              const isDropTarget = dragOverKey === courseTreeKey
+
               return (
-                <div
-                  key={folder.id}
-                  onClick={() => {
-                    onSelectFolder(folder.id)
-                    setCurrentSubPath('')
-                    setKindFilter('ALL')
-                    setSelectedIds(new Set())
-                    setSelectedNoteIds(new Set())
-                    setActiveNoteId(null)
-                    setEditingFolder(false)
-                    setCreatingSubfolder(false)
-                  }}
-                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition ${
-                    isActive
-                      ? 'bg-zinc-800/90 text-zinc-100'
-                      : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    {isActive ? (
-                      <FolderOpen className="h-4 w-4 shrink-0 text-zinc-200" />
-                    ) : (
-                      <Folder className="h-4 w-4 shrink-0 text-zinc-500" />
-                    )}
-                    <span className="truncate font-medium">{folder.name}</span>
+                <div key={folder.id} className="space-y-0.5">
+                  <div
+                    onClick={() => navigateTo(folder.id, '')}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setDragOverKey(courseTreeKey)
+                    }}
+                    onDragLeave={() => {
+                      setDragOverKey((k) => (k === courseTreeKey ? null : k))
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      handleDropOnTarget(folder.id, '', e.dataTransfer)
+                    }}
+                    className={`group flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-1.5 py-1.5 text-xs transition ${
+                      isDropTarget
+                        ? 'bg-blue-500/15 text-blue-200 ring-1 ring-blue-500/50'
+                        : isCourseRootActive
+                          ? 'bg-zinc-800/90 text-zinc-100'
+                          : isActiveCourse
+                            ? 'bg-zinc-900/70 text-zinc-200'
+                            : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setExpandedTreeKeys((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(courseTreeKey)) next.delete(courseTreeKey)
+                            else next.add(courseTreeKey)
+                            return next
+                          })
+                        }}
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 ${
+                          treeNodes.length === 0 ? 'invisible' : ''
+                        }`}
+                        title={isExpanded ? '折叠子目录' : '展开子目录'}
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="h-3 w-3" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3" />
+                        )}
+                      </button>
+                      {isActiveCourse ? (
+                        <FolderOpen className="h-4 w-4 shrink-0 text-amber-300/90" />
+                      ) : (
+                        <Folder className="h-4 w-4 shrink-0 text-zinc-500" />
+                      )}
+                      <span className="truncate font-medium">{folder.name}</span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                        {count}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setConfirmDeleteFolder(folder)
+                        }}
+                        className="rounded p-1 text-zinc-500 opacity-0 transition group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-300"
+                        title={`删除课程「${folder.name}」`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    <span className="rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
-                      {count}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setConfirmDeleteFolder(folder)
+                  {isExpanded && treeNodes.length > 0 && (
+                    <SubfolderTreeBranch
+                      folderId={folder.id}
+                      nodes={treeNodes}
+                      activeFolderId={activeFolder?.id ?? ''}
+                      currentSubPath={normalizeSubPath(currentSubPath)}
+                      expandedKeys={expandedTreeKeys}
+                      dragOverKey={dragOverKey}
+                      onToggleExpand={(key) => {
+                        setExpandedTreeKeys((prev) => {
+                          const next = new Set(prev)
+                          if (next.has(key)) next.delete(key)
+                          else next.add(key)
+                          return next
+                        })
                       }}
-                      className="rounded p-1 text-zinc-500 opacity-60 transition hover:bg-rose-500/15 hover:text-rose-300 hover:opacity-100"
-                      title={`删除课程「${folder.name}」`}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
+                      onNavigate={(subPath) => navigateTo(folder.id, subPath)}
+                      onDragOverKey={setDragOverKey}
+                      onDropTarget={(targetSubPath, dt) =>
+                        handleDropOnTarget(folder.id, targetSubPath, dt)
+                      }
+                    />
+                  )}
                 </div>
               )
             })
@@ -690,33 +1255,110 @@ export function LibraryView({
                   </div>
                 )}
 
-                {/* Import & Subfolder Actions */}
+                {/* Windows 11 Explorer Style Single-Entry New / Import Actions */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => {
-                      setSubTab('files')
-                      setCreatingSubfolder(true)
-                      setNewSubfolderName('')
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
-                  >
-                    <FolderPlus className="h-3.5 w-3.5 text-zinc-400" />
-                    新建子目录
-                  </button>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white"
-                  >
-                    <FilePlus2 className="h-3.5 w-3.5" />
-                    添加本地文件
-                  </button>
-                  <button
-                    onClick={() => folderInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-600 hover:bg-zinc-800"
-                  >
-                    <FolderUp className="h-3.5 w-3.5 text-zinc-400" />
-                    添加本地文件夹
-                  </button>
+                  {/* Single-Entry "新建" Dropdown */}
+                  <div className="relative" data-explorer-menu>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewMenuOpen((v) => !v)
+                        setImportMenuOpen(false)
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      新建
+                      <ChevronDown className="h-3 w-3 opacity-70" />
+                    </button>
+
+                    {newMenuOpen && (
+                      <div className="absolute right-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-zinc-800 bg-[#12151e] p-1 shadow-2xl">
+                        <button
+                          type="button"
+                          onClick={startCreateSubfolder}
+                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <FolderPlus className="h-3.5 w-3.5 text-amber-300" />
+                            文件夹
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-500">Ctrl+Shift+N</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startCreateBlankDoc('markdown')}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                        >
+                          <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+                          Markdown 文档 (.md)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startCreateBlankDoc('text')}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                        >
+                          <FileText className="h-3.5 w-3.5 text-zinc-400" />
+                          文本文档 (.txt)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Single-Entry "导入" Dropdown */}
+                  <div className="relative" data-explorer-menu>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportMenuOpen((v) => !v)
+                        setNewMenuOpen(false)
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
+                    >
+                      <FolderUp className="h-3.5 w-3.5 text-zinc-400" />
+                      导入
+                      <ChevronDown className="h-3 w-3 opacity-70" />
+                    </button>
+
+                    {importMenuOpen && (
+                      <div className="absolute right-0 top-full z-30 mt-1.5 w-40 rounded-xl border border-zinc-800 bg-[#12151e] p-1 shadow-2xl">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportMenuOpen(false)
+                            fileInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5 text-zinc-400" />
+                          导入本地文件
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportMenuOpen(false)
+                            folderInputRef.current?.click()
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                        >
+                          <FolderUp className="h-3.5 w-3.5 text-zinc-400" />
+                          导入整个文件夹
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {clipboard && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteClipboard()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 py-1.5 text-xs font-medium text-blue-300 transition hover:bg-blue-500/20"
+                      title="粘贴到当前目录 (Ctrl+V)"
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5" />
+                      粘贴 ({clipboard.docIds.length + clipboard.subPaths.length})
+                    </button>
+                  )}
 
                   <input
                     ref={fileInputRef}
@@ -809,145 +1451,207 @@ export function LibraryView({
 
             {subTab === 'files' ? (
               <>
-                {/* Breadcrumb Navigation Bar (in Tree Mode) */}
-                {viewMode === 'tree' && (breadcrumbSegments.length > 0 || creatingSubfolder) && (
+                {/* Windows Explorer Address Bar (Back / Forward / Up + Droppable Breadcrumbs) */}
+                {viewMode === 'tree' && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/70 bg-[#101319] px-6 py-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {breadcrumbSegments.length > 0 && (
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <div className="mr-1 flex shrink-0 items-center gap-0.5">
                         <button
-                          onClick={() => {
-                            const parent =
-                              breadcrumbSegments.length > 1
-                                ? breadcrumbSegments[breadcrumbSegments.length - 2].path
-                                : ''
-                            setCurrentSubPath(parent)
-                            setSelectedIds(new Set())
-                          }}
-                          className="mr-1 inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-700 hover:text-white"
+                          type="button"
+                          disabled={!canGoBack}
+                          onClick={goBack}
+                          className="rounded p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-25 disabled:hover:bg-transparent"
+                          title="后退 (Alt+←)"
                         >
-                          <ArrowLeft className="h-3 w-3" />
-                          上一级
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          setCurrentSubPath('')
-                          setSelectedIds(new Set())
-                        }}
-                        className={`rounded px-1.5 py-0.5 font-medium transition ${
-                          !currentSubPath ? 'text-zinc-100' : 'text-zinc-400 hover:text-zinc-100'
-                        }`}
-                      >
-                        {activeFolder.name}
-                      </button>
-                      {breadcrumbSegments.map((seg, i) => (
-                        <span key={seg.path} className="inline-flex items-center gap-1.5">
-                          <ChevronRight className="h-3 w-3 text-zinc-600" />
-                          <button
-                            onClick={() => {
-                              setCurrentSubPath(seg.path)
-                              setSelectedIds(new Set())
-                            }}
-                            className={`rounded px-1.5 py-0.5 font-medium transition ${
-                              i === breadcrumbSegments.length - 1
-                                ? 'text-zinc-100'
-                                : 'text-zinc-400 hover:text-zinc-100'
-                            }`}
-                          >
-                            {seg.name}
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-
-                    {creatingSubfolder && (
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          autoFocus
-                          value={newSubfolderName}
-                          onChange={(e) => setNewSubfolderName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitCreateSubfolder()
-                            if (e.key === 'Escape') setCreatingSubfolder(false)
-                          }}
-                          placeholder="输入子目录名称..."
-                          className="w-44 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-white outline-none focus:border-zinc-500"
-                        />
-                        <button
-                          onClick={commitCreateSubfolder}
-                          className="rounded-md bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-950 hover:bg-white"
-                        >
-                          确定
+                          <ArrowLeft className="h-3.5 w-3.5" />
                         </button>
                         <button
-                          onClick={() => setCreatingSubfolder(false)}
-                          className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                          type="button"
+                          disabled={!canGoForward}
+                          onClick={goForward}
+                          className="rounded p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-25 disabled:hover:bg-transparent"
+                          title="前进 (Alt+→)"
                         >
-                          取消
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canGoUp}
+                          onClick={goUp}
+                          className="rounded p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-25 disabled:hover:bg-transparent"
+                          title="返回上一级 (Backspace)"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    )}
+
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 rounded-lg border border-zinc-800/80 bg-zinc-950/70 px-2.5 py-1">
+                        <button
+                          type="button"
+                          onClick={() => navigateTo(activeFolder.id, '')}
+                          onDragOver={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setDragOverKey('crumb:root')
+                          }}
+                          onDragLeave={() =>
+                            setDragOverKey((k) => (k === 'crumb:root' ? null : k))
+                          }
+                          onDrop={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            handleDropOnTarget(activeFolder.id, '', e.dataTransfer)
+                          }}
+                          className={`rounded px-1.5 py-0.5 font-medium transition ${
+                            dragOverKey === 'crumb:root'
+                              ? 'bg-blue-500/20 text-blue-200 ring-1 ring-blue-500/50'
+                              : !currentSubPath
+                                ? 'text-zinc-100'
+                                : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100'
+                          }`}
+                        >
+                          {activeFolder.name}
+                        </button>
+                        {breadcrumbSegments.map((seg, i) => {
+                          const crumbKey = `crumb:${seg.path}`
+                          return (
+                            <span key={seg.path} className="inline-flex items-center gap-1">
+                              <ChevronRight className="h-3 w-3 text-zinc-600" />
+                              <button
+                                type="button"
+                                onClick={() => navigateTo(activeFolder.id, seg.path)}
+                                onDragOver={(e) => {
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  setDragOverKey(crumbKey)
+                                }}
+                                onDragLeave={() =>
+                                  setDragOverKey((k) => (k === crumbKey ? null : k))
+                                }
+                                onDrop={(e) => {
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  handleDropOnTarget(activeFolder.id, seg.path, e.dataTransfer)
+                                }}
+                                className={`rounded px-1.5 py-0.5 font-medium transition ${
+                                  dragOverKey === crumbKey
+                                    ? 'bg-blue-500/20 text-blue-200 ring-1 ring-blue-500/50'
+                                    : i === breadcrumbSegments.length - 1
+                                      ? 'text-zinc-100'
+                                      : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100'
+                                }`}
+                              >
+                                {seg.name}
+                              </button>
+                            </span>
+                          )
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
 
                 {/* Search, Filter, Sort & Batch Actions Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/70 bg-[#0e1015] px-6 py-2.5">
-                  {selectedIds.size > 0 ? (
+                  {totalSelectedCount > 0 ? (
                     <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-zinc-200">
-                        已选中 {selectedIds.size} 个文件
+                        已选中 {totalSelectedCount} 项
                       </span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          defaultValue=""
-                          onChange={(e) => {
-                            if (!e.target.value) return
-                            const [targetFolderId, targetSubPath] = e.target.value.split('::')
-                            onMoveDocs(Array.from(selectedIds), targetFolderId, targetSubPath || '')
-                            setSelectedIds(new Set())
-                            e.target.value = ''
-                          }}
-                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 outline-none"
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCutSelection()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800"
+                          title="剪切 (Ctrl+X)"
                         >
-                          <option value="" disabled>
-                            移动到目录 / 课程...
-                          </option>
-                          <optgroup label={`当前课程 (${activeFolder.name})`}>
-                            <option value={`${activeFolder.id}::`}>/ (根目录)</option>
-                            {allSubfolderPaths.map((sp) => (
-                              <option key={sp} value={`${activeFolder.id}::${sp}`}>
-                                / {sp}
-                              </option>
-                            ))}
-                          </optgroup>
-                          {folders.length > 1 && (
-                            <optgroup label="其他课程">
-                              {folders
-                                .filter((f) => f.id !== activeFolder.id)
-                                .map((f) => (
-                                  <option key={f.id} value={`${f.id}::`}>
-                                    → {f.name}
-                                  </option>
-                                ))}
+                          <Scissors className="h-3.5 w-3.5" />
+                          剪切
+                        </button>
+                        {selectedIds.size > 0 && selectedSubPaths.size === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopySelection()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800"
+                            title="复制 (Ctrl+C)"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            复制
+                          </button>
+                        )}
+                        {selectedIds.size > 0 && selectedSubPaths.size === 0 && (
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              if (!e.target.value) return
+                              const [targetFolderId, targetSubPath] = e.target.value.split('::')
+                              onMoveDocs(Array.from(selectedIds), targetFolderId, targetSubPath || '')
+                              clearSelection()
+                              e.target.value = ''
+                            }}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 outline-none"
+                          >
+                            <option value="" disabled>
+                              移动到...
+                            </option>
+                            <optgroup label={`当前课程 (${activeFolder.name})`}>
+                              <option value={`${activeFolder.id}::`}>/ (根目录)</option>
+                              {allSubfolderPaths.map((sp) => (
+                                <option key={sp} value={`${activeFolder.id}::${sp}`}>
+                                  / {sp}
+                                </option>
+                              ))}
                             </optgroup>
-                          )}
-                        </select>
+                            {folders.length > 1 && (
+                              <optgroup label="其他课程">
+                                {folders
+                                  .filter((f) => f.id !== activeFolder.id)
+                                  .map((f) => (
+                                    <option key={f.id} value={`${f.id}::`}>
+                                      → {f.name}
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        )}
 
                         <button
+                          type="button"
                           onClick={() => {
-                            onDeleteDocs(Array.from(selectedIds))
-                            setSelectedIds(new Set())
+                            if (selectedSubPaths.size === 1 && selectedIds.size === 0) {
+                              const p = Array.from(selectedSubPaths)[0]
+                              const sub = directChildFolders.find((c) => c.fullPath === p)
+                              if (sub) {
+                                requestDeleteSubfolder(
+                                  activeFolder.id,
+                                  sub.fullPath,
+                                  sub.name,
+                                  sub.fileCount,
+                                  sub.subCount,
+                                )
+                              }
+                              return
+                            }
+                            if (selectedIds.size > 0) {
+                              onDeleteDocs(Array.from(selectedIds))
+                            }
+                            for (const sp of selectedSubPaths) {
+                              onDeleteSubfolder(activeFolder.id, sp)
+                            }
+                            clearSelection()
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          批量删除
+                          删除
                         </button>
                         <button
-                          onClick={() => setSelectedIds(new Set())}
+                          type="button"
+                          onClick={clearSelection}
                           className="rounded-lg px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200"
                         >
-                          取消选择
+                          取消
                         </button>
                       </div>
                     </div>
@@ -1002,50 +1706,226 @@ export function LibraryView({
                   )}
                 </div>
 
-                {/* Hierarchical Subfolders + Files Table */}
-                <div className="flex-1 overflow-y-auto px-6 py-4">
-                  {directChildFolders.length === 0 && filteredDocs.length === 0 ? (
+                {/* Hierarchical Subfolders + Files Table (Windows Explorer Canvas) */}
+                <div
+                  className="flex-1 overflow-y-auto px-6 py-4"
+                  onClick={() => clearSelection()}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setCtxMenu({ x: e.clientX, y: e.clientY, target: { kind: 'blank' } })
+                  }}
+                >
+                  {directChildFolders.length === 0 &&
+                  filteredDocs.length === 0 &&
+                  !creatingSubfolder &&
+                  !creatingDocKind ? (
                     <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40 p-8 text-center">
                       <FolderOpen className="h-7 w-7 text-zinc-600" />
                       <p className="text-xs text-zinc-400">
-                        {folderDocs.length === 0 ? '当前目录暂无文件' : '无匹配结果'}
+                        {query.trim() || kindFilter !== 'ALL'
+                          ? '无匹配结果'
+                          : '此文件夹为空，右键或点击「新建 / 导入」添加内容'}
                       </p>
                     </div>
                   ) : (
-                    <div className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/60">
+                    <div
+                      className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/60"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="grid grid-cols-12 items-center border-b border-zinc-800/80 bg-zinc-900/50 px-4 py-2 text-[11px] font-medium text-zinc-500">
                         <div className="col-span-6 flex items-center gap-3">
                           <input
                             type="checkbox"
-                            checked={allFilteredSelected}
+                            checked={
+                              totalSelectedCount > 0 &&
+                              allFilteredSelected &&
+                              selectedSubPaths.size === directChildFolders.length
+                            }
                             onChange={toggleSelectAll}
                             className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950"
-                            title="全选当前列表文件"
+                            title="全选当前目录"
                           />
                           <span>名称</span>
                         </div>
                         <div className="col-span-1">类型</div>
-                        <div className="col-span-2">状态 / 注释</div>
+                        <div className="col-span-2">状态 / 数量</div>
                         <div className="col-span-3 text-right">大小 / 操作</div>
                       </div>
 
                       <div className="divide-y divide-zinc-800/60">
-                        {/* Subfolder Rows (Preserve Imported Hierarchy) */}
+                        {/* Inline New Folder Row */}
+                        {creatingSubfolder && (
+                          <div className="grid grid-cols-12 items-center bg-blue-500/10 px-4 py-2 text-xs">
+                            <div className="col-span-9 flex items-center gap-3 pr-3">
+                              <span className="h-3.5 w-3.5 shrink-0" />
+                              <FolderPlus className="h-4 w-4 shrink-0 text-amber-300" />
+                              <input
+                                autoFocus
+                                onFocus={(e) => e.currentTarget.select()}
+                                value={newSubfolderName}
+                                onChange={(e) => setNewSubfolderName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') commitCreateSubfolder()
+                                  if (e.key === 'Escape') setCreatingSubfolder(false)
+                                }}
+                                placeholder="输入文件夹名称..."
+                                className="min-w-0 flex-1 rounded border border-zinc-600 bg-zinc-950 px-2 py-1 text-xs text-white outline-none"
+                              />
+                            </div>
+                            <div className="col-span-3 flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={commitCreateSubfolder}
+                                className="rounded bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-950 hover:bg-white"
+                              >
+                                确定
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCreatingSubfolder(false)}
+                                className="rounded px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Inline New Blank Document Row */}
+                        {creatingDocKind && (
+                          <div className="grid grid-cols-12 items-center bg-blue-500/10 px-4 py-2 text-xs">
+                            <div className="col-span-9 flex items-center gap-3 pr-3">
+                              <span className="h-3.5 w-3.5 shrink-0" />
+                              {creatingDocKind === 'markdown' ? (
+                                <FileCode2 className="h-4 w-4 shrink-0 text-sky-400" />
+                              ) : (
+                                <FileText className="h-4 w-4 shrink-0 text-zinc-400" />
+                              )}
+                              <input
+                                autoFocus
+                                onFocus={(e) => e.currentTarget.select()}
+                                value={newDocName}
+                                onChange={(e) => setNewDocName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void commitCreateBlankDoc()
+                                  if (e.key === 'Escape') setCreatingDocKind(null)
+                                }}
+                                placeholder={
+                                  creatingDocKind === 'markdown'
+                                    ? '输入 Markdown 文档名称...'
+                                    : '输入文本文档名称...'
+                                }
+                                className="min-w-0 flex-1 rounded border border-zinc-600 bg-zinc-950 px-2 py-1 text-xs text-white outline-none"
+                              />
+                              <span className="shrink-0 font-mono text-[11px] text-zinc-500">
+                                {creatingDocKind === 'markdown' ? '.md' : '.txt'}
+                              </span>
+                            </div>
+                            <div className="col-span-3 flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void commitCreateBlankDoc()}
+                                className="rounded bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-950 hover:bg-white"
+                              >
+                                创建
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCreatingDocKind(null)}
+                                className="rounded px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Subfolder Rows (Draggable, Droppable, Selectable, Double-Click to Open) */}
                         {directChildFolders.map((sub) => {
                           const isRenamingSub = editingSubfolderPath === sub.fullPath
+                          const isSelectedSub = selectedSubPaths.has(sub.fullPath)
+                          const isCutSub =
+                            clipboard?.mode === 'cut' &&
+                            clipboard.folderId === activeFolder.id &&
+                            clipboard.subPaths.includes(sub.fullPath)
+                          const rowDropKey = `row:${sub.fullPath}`
+                          const isDropTarget = dragOverKey === rowDropKey
+
                           return (
                             <div
                               key={`sub-${sub.fullPath}`}
-                              onClick={() => {
-                                if (!isRenamingSub) {
-                                  setCurrentSubPath(sub.fullPath)
+                              draggable={!isRenamingSub}
+                              onDragStart={(e) => {
+                                e.stopPropagation()
+                                e.dataTransfer.setData(
+                                  EXPLORER_DRAG_MIME,
+                                  JSON.stringify({
+                                    kind: 'subfolder',
+                                    sourceFolderId: activeFolder.id,
+                                    sourceSubPath: sub.fullPath,
+                                  }),
+                                )
+                                e.dataTransfer.effectAllowed = 'move'
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                setDragOverKey(rowDropKey)
+                              }}
+                              onDragLeave={() =>
+                                setDragOverKey((k) => (k === rowDropKey ? null : k))
+                              }
+                              onDrop={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                handleDropOnTarget(activeFolder.id, sub.fullPath, e.dataTransfer)
+                              }}
+                              onClick={(e) => {
+                                if (isRenamingSub) return
+                                if (e.ctrlKey || e.metaKey) {
+                                  toggleSelectSubfolder(sub.fullPath)
+                                } else {
                                   setSelectedIds(new Set())
+                                  setSelectedSubPaths(new Set([sub.fullPath]))
                                 }
                               }}
-                              className="grid cursor-pointer grid-cols-12 items-center bg-zinc-900/25 px-4 py-2.5 text-xs transition hover:bg-zinc-900/75"
+                              onDoubleClick={() => {
+                                if (!isRenamingSub) navigateTo(activeFolder.id, sub.fullPath)
+                              }}
+                              onContextMenu={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                if (!selectedSubPaths.has(sub.fullPath)) {
+                                  setSelectedIds(new Set())
+                                  setSelectedSubPaths(new Set([sub.fullPath]))
+                                }
+                                setCtxMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  target: {
+                                    kind: 'subfolder',
+                                    fullPath: sub.fullPath,
+                                    name: sub.name,
+                                    fileCount: sub.fileCount,
+                                  },
+                                })
+                              }}
+                              className={`grid cursor-pointer select-none grid-cols-12 items-center px-4 py-2.5 text-xs transition ${
+                                isDropTarget
+                                  ? 'bg-blue-500/15 ring-1 ring-inset ring-blue-500/60'
+                                  : isSelectedSub
+                                    ? 'bg-zinc-800/85'
+                                    : 'bg-zinc-900/20 hover:bg-zinc-900/75'
+                              } ${isCutSub ? 'opacity-50' : ''}`}
                             >
                               <div className="col-span-6 flex min-w-0 items-center gap-3 pr-3">
-                                <span className="h-3.5 w-3.5 shrink-0" />
+                                <input
+                                  type="checkbox"
+                                  checked={isSelectedSub}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => toggleSelectSubfolder(sub.fullPath)}
+                                  className="h-3.5 w-3.5 shrink-0 rounded border-zinc-700 bg-zinc-950"
+                                />
                                 <Folder className="h-4 w-4 shrink-0 text-amber-300/85" />
                                 {isRenamingSub ? (
                                   <div
@@ -1054,6 +1934,7 @@ export function LibraryView({
                                   >
                                     <input
                                       autoFocus
+                                      onFocus={(e) => e.currentTarget.select()}
                                       value={editingSubfolderName}
                                       onChange={(e) => setEditingSubfolderName(e.target.value)}
                                       onKeyDown={(e) => {
@@ -1063,12 +1944,14 @@ export function LibraryView({
                                       className="min-w-0 flex-1 rounded border border-zinc-600 bg-zinc-950 px-2 py-0.5 text-xs text-white outline-none"
                                     />
                                     <button
+                                      type="button"
                                       onClick={() => commitRenameSubfolder(sub.fullPath)}
                                       className="rounded p-1 text-emerald-400 hover:bg-zinc-800"
                                     >
                                       <Check className="h-3.5 w-3.5" />
                                     </button>
                                     <button
+                                      type="button"
                                       onClick={() => setEditingSubfolderPath(null)}
                                       className="rounded p-1 text-zinc-400 hover:bg-zinc-800"
                                     >
@@ -1089,7 +1972,9 @@ export function LibraryView({
                               </div>
 
                               <div className="col-span-2 text-[11px] text-zinc-400">
-                                {sub.fileCount} 个文件
+                                {sub.subCount > 0
+                                  ? `${sub.subCount} 目录 · ${sub.fileCount} 文件`
+                                  : `${sub.fileCount} 个文件`}
                               </div>
 
                               <div
@@ -1098,30 +1983,45 @@ export function LibraryView({
                               >
                                 <button
                                   type="button"
+                                  onClick={() => navigateTo(activeFolder.id, sub.fullPath)}
+                                  className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+                                  title="打开文件夹（也可双击）"
+                                >
+                                  打开
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => {
                                     setEditingSubfolderPath(sub.fullPath)
                                     setEditingSubfolderName(sub.name)
                                   }}
                                   className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
-                                  title="重命名子文件夹"
+                                  title="重命名 (F2)"
                                 >
                                   <Edit2 className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => onDeleteSubfolder(activeFolder.id, sub.fullPath)}
+                                  onClick={() =>
+                                    requestDeleteSubfolder(
+                                      activeFolder.id,
+                                      sub.fullPath,
+                                      sub.name,
+                                      sub.fileCount,
+                                      sub.subCount,
+                                    )
+                                  }
                                   className="rounded p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
-                                  title="删除子文件夹记录"
+                                  title="删除 (Delete)"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
-                                <ChevronRight className="ml-0.5 h-3.5 w-3.5 text-zinc-600" />
                               </div>
                             </div>
                           )
                         })}
 
-                        {/* File Rows */}
+                        {/* File Rows (Draggable, Selectable, Double-Click to Open, Right-Click Menu) */}
                         {filteredDocs.map((doc) => {
                           const meta = getDocumentKindMeta(doc.kind)
                           const annCount = annotationsMap[doc.id]?.length ?? 0
@@ -1129,17 +2029,54 @@ export function LibraryView({
                           const isChecked = selectedIds.has(doc.id)
                           const isRenaming = editingDocId === doc.id
                           const isMoving = movingDocId === doc.id
-                          const docSub = normalizePath(doc.subPath)
+                          const docSub = normalizeSubPath(doc.subPath)
+                          const isCutDoc =
+                            clipboard?.mode === 'cut' && clipboard.docIds.includes(doc.id)
 
                           return (
                             <div
                               key={doc.id}
-                              onClick={() => {
+                              draggable={!isRenaming && !isMoving}
+                              onDragStart={(e) => {
+                                e.stopPropagation()
+                                const dragIds =
+                                  selectedIds.has(doc.id) && selectedIds.size > 1
+                                    ? Array.from(selectedIds)
+                                    : [doc.id]
+                                e.dataTransfer.setData(
+                                  EXPLORER_DRAG_MIME,
+                                  JSON.stringify({ kind: 'docs', docIds: dragIds }),
+                                )
+                                e.dataTransfer.effectAllowed = 'move'
+                              }}
+                              onClick={(e) => {
+                                if (isRenaming || isMoving) return
+                                if (e.ctrlKey || e.metaKey) {
+                                  toggleSelectOne(doc.id)
+                                } else {
+                                  setSelectedSubPaths(new Set())
+                                  setSelectedIds(new Set([doc.id]))
+                                }
+                              }}
+                              onDoubleClick={() => {
                                 if (!isRenaming && !isMoving) onOpenDoc(doc)
                               }}
-                              className={`grid cursor-pointer grid-cols-12 items-center px-4 py-2.5 text-xs transition ${
-                                isChecked ? 'bg-zinc-900/90' : 'hover:bg-zinc-900/65'
-                              }`}
+                              onContextMenu={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                if (!selectedIds.has(doc.id)) {
+                                  setSelectedSubPaths(new Set())
+                                  setSelectedIds(new Set([doc.id]))
+                                }
+                                setCtxMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  target: { kind: 'doc', doc },
+                                })
+                              }}
+                              className={`grid cursor-pointer select-none grid-cols-12 items-center px-4 py-2.5 text-xs transition ${
+                                isChecked ? 'bg-zinc-800/85' : 'hover:bg-zinc-900/65'
+                              } ${isCutDoc ? 'opacity-50' : ''}`}
                             >
                               <div className="col-span-6 flex min-w-0 items-center gap-3 pr-3">
                                 <input
@@ -1160,6 +2097,7 @@ export function LibraryView({
                                   >
                                     <input
                                       autoFocus
+                                      onFocus={(e) => e.currentTarget.select()}
                                       value={editingDocTitle}
                                       onChange={(e) => setEditingDocTitle(e.target.value)}
                                       onKeyDown={(e) => {
@@ -1169,12 +2107,14 @@ export function LibraryView({
                                       className="min-w-0 flex-1 rounded border border-zinc-600 bg-zinc-950 px-2 py-0.5 text-xs text-white outline-none"
                                     />
                                     <button
+                                      type="button"
                                       onClick={() => commitDocRename(doc.id)}
                                       className="rounded p-1 text-emerald-400 hover:bg-zinc-800"
                                     >
                                       <Check className="h-3.5 w-3.5" />
                                     </button>
                                     <button
+                                      type="button"
                                       onClick={() => setEditingDocId(null)}
                                       className="rounded p-1 text-zinc-400 hover:bg-zinc-800"
                                     >
@@ -1193,22 +2133,24 @@ export function LibraryView({
                                         </span>
                                       )}
                                     </div>
-                                    {docSub && (viewMode === 'flat' || query.trim() || kindFilter !== 'ALL') && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation()
-                                          setViewMode('tree')
-                                          setQuery('')
-                                          setKindFilter('ALL')
-                                          setCurrentSubPath(docSub)
-                                        }}
-                                        className="mt-0.5 inline-flex items-center gap-1 truncate text-[10px] text-zinc-500 hover:text-zinc-300"
-                                      >
-                                        <Folder className="h-2.5 w-2.5" />
-                                        {docSub}
-                                      </button>
-                                    )}
+                                    {docSub &&
+                                      (viewMode === 'flat' ||
+                                        query.trim() ||
+                                        kindFilter !== 'ALL') && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            setQuery('')
+                                            setKindFilter('ALL')
+                                            navigateTo(activeFolder.id, docSub)
+                                          }}
+                                          className="mt-0.5 inline-flex items-center gap-1 truncate text-[10px] text-zinc-500 hover:text-zinc-300"
+                                        >
+                                          <Folder className="h-2.5 w-2.5" />
+                                          {docSub}
+                                        </button>
+                                      )}
                                   </div>
                                 )}
                               </div>
@@ -1286,12 +2228,20 @@ export function LibraryView({
                                   </select>
                                 ) : (
                                   <>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenDoc(doc)}
+                                      className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+                                      title="打开文档（也可双击）"
+                                    >
+                                      打开
+                                    </button>
                                     {doc.kind !== 'pdf' && doc.isLocalUpload && (
                                       <button
                                         type="button"
                                         onClick={() => onConvertDocToPdf(doc)}
                                         className="rounded p-1 text-sky-400/85 transition hover:bg-sky-500/15 hover:text-sky-200"
-                                        title="内置转为 PDF 副本（兼容划词翻译与 5 色原位注释，不改动原文件）"
+                                        title="转为 PDF 副本"
                                       >
                                         <FileOutput className="h-3.5 w-3.5" />
                                       </button>
@@ -1303,7 +2253,7 @@ export function LibraryView({
                                         setEditingDocTitle(doc.title)
                                       }}
                                       className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
-                                      title="重命名"
+                                      title="重命名 (F2)"
                                     >
                                       <Edit2 className="h-3.5 w-3.5" />
                                     </button>
@@ -1311,7 +2261,7 @@ export function LibraryView({
                                       type="button"
                                       onClick={() => setMovingDocId(doc.id)}
                                       className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100"
-                                      title="移动到其他目录或课程"
+                                      title="移动"
                                     >
                                       <FolderInput className="h-3.5 w-3.5" />
                                     </button>
@@ -1319,7 +2269,7 @@ export function LibraryView({
                                       type="button"
                                       onClick={() => onDeleteDocs([doc.id])}
                                       className="rounded p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
-                                      title="删除"
+                                      title="删除 (Delete)"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -1332,6 +2282,19 @@ export function LibraryView({
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* Windows Explorer Bottom Status Bar */}
+                <div className="flex items-center justify-between border-t border-zinc-800/80 bg-[#0e1015] px-6 py-1.5 text-[11px] text-zinc-500">
+                  <span>
+                    {directChildFolders.length} 个文件夹 · {filteredDocs.length} 个文件
+                    {totalSelectedCount > 0 ? ` · 已选中 ${totalSelectedCount} 项` : ''}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {clipboard
+                      ? `${clipboard.mode === 'cut' ? '已剪切' : '已复制'} ${clipboard.docIds.length + clipboard.subPaths.length} 项 · Ctrl+V 粘贴 · Esc 取消`
+                      : '双击打开 · 拖拽移动 · 右键更多操作 · F2 重命名'}
+                  </span>
                 </div>
               </>
             ) : activeNote ? (
@@ -2046,6 +3009,322 @@ export function LibraryView({
         </div>
       )}
 
+      {/* Windows Explorer Right-Click Context Menu */}
+      {ctxMenu && activeFolder && (
+        <div
+          data-explorer-menu
+          style={{
+            left: Math.min(ctxMenu.x, window.innerWidth - 200),
+            top: Math.min(ctxMenu.y, window.innerHeight - 260),
+          }}
+          className="fixed z-50 w-48 rounded-xl border border-zinc-800 bg-[#12151e] p-1 text-xs shadow-2xl"
+        >
+          {ctxMenu.target.kind === 'blank' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null)
+                  startCreateSubfolder()
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-amber-300" />
+                新建文件夹
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null)
+                  startCreateBlankDoc('markdown')
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+                新建 Markdown 文档
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null)
+                  startCreateBlankDoc('text')
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <FileText className="h-3.5 w-3.5 text-zinc-400" />
+                新建文本文档
+              </button>
+              {clipboard && (
+                <>
+                  <div className="my-1 h-px bg-zinc-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCtxMenu(null)
+                      void handlePasteClipboard()
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-blue-300 hover:bg-zinc-800"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ClipboardPaste className="h-3.5 w-3.5" />
+                      粘贴
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500">Ctrl+V</span>
+                  </button>
+                </>
+              )}
+              <div className="my-1 h-px bg-zinc-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null)
+                  fileInputRef.current?.click()
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-300 hover:bg-zinc-800"
+              >
+                <FilePlus2 className="h-3.5 w-3.5 text-zinc-400" />
+                导入本地文件
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null)
+                  folderInputRef.current?.click()
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-300 hover:bg-zinc-800"
+              >
+                <FolderUp className="h-3.5 w-3.5 text-zinc-400" />
+                导入本地文件夹
+              </button>
+            </>
+          )}
+
+          {ctxMenu.target.kind === 'subfolder' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = ctxMenu.target.kind === 'subfolder' ? ctxMenu.target.fullPath : ''
+                  setCtxMenu(null)
+                  if (p) navigateTo(activeFolder.id, p)
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-zinc-100 hover:bg-zinc-800"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-amber-300" />
+                打开
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'subfolder') return
+                  setEditingSubfolderPath(ctxMenu.target.fullPath)
+                  setEditingSubfolderName(ctxMenu.target.name)
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Edit2 className="h-3.5 w-3.5 text-zinc-400" />
+                  重命名
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500">F2</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'subfolder') return
+                  handleCutSelection({ docIds: [], subPaths: [ctxMenu.target.fullPath] })
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Scissors className="h-3.5 w-3.5 text-zinc-400" />
+                  剪切
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500">Ctrl+X</span>
+              </button>
+              <div className="my-1 h-px bg-zinc-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = ctxMenu.target
+                  if (target.kind !== 'subfolder') return
+                  const sub = directChildFolders.find((c) => c.fullPath === target.fullPath)
+                  requestDeleteSubfolder(
+                    activeFolder.id,
+                    target.fullPath,
+                    target.name,
+                    sub?.fileCount ?? target.fileCount,
+                    sub?.subCount ?? 0,
+                  )
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-rose-400 hover:bg-rose-500/15"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </span>
+                <span className="font-mono text-[10px] text-rose-400/70">Del</span>
+              </button>
+            </>
+          )}
+
+          {ctxMenu.target.kind === 'doc' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'doc') return
+                  onOpenDoc(ctxMenu.target.doc)
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-zinc-100 hover:bg-zinc-800"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-blue-400" />
+                打开
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'doc') return
+                  setEditingDocId(ctxMenu.target.doc.id)
+                  setEditingDocTitle(ctxMenu.target.doc.title)
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Edit2 className="h-3.5 w-3.5 text-zinc-400" />
+                  重命名
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500">F2</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'doc') return
+                  const ids = selectedIds.has(ctxMenu.target.doc.id)
+                    ? Array.from(selectedIds)
+                    : [ctxMenu.target.doc.id]
+                  handleCutSelection({ docIds: ids, subPaths: [] })
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Scissors className="h-3.5 w-3.5 text-zinc-400" />
+                  剪切
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500">Ctrl+X</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'doc') return
+                  const ids = selectedIds.has(ctxMenu.target.doc.id)
+                    ? Array.from(selectedIds)
+                    : [ctxMenu.target.doc.id]
+                  handleCopySelection({ docIds: ids })
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                  复制
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500">Ctrl+C</span>
+              </button>
+              {ctxMenu.target.doc.kind !== 'pdf' && ctxMenu.target.doc.isLocalUpload && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ctxMenu.target.kind !== 'doc') return
+                    onConvertDocToPdf(ctxMenu.target.doc)
+                    setCtxMenu(null)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sky-300 hover:bg-zinc-800"
+                >
+                  <FileOutput className="h-3.5 w-3.5" />
+                  转为 PDF 副本
+                </button>
+              )}
+              <div className="my-1 h-px bg-zinc-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (ctxMenu.target.kind !== 'doc') return
+                  const ids = selectedIds.has(ctxMenu.target.doc.id)
+                    ? Array.from(selectedIds)
+                    : [ctxMenu.target.doc.id]
+                  onDeleteDocs(ids)
+                  clearSelection()
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-rose-400 hover:bg-rose-500/15"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </span>
+                <span className="font-mono text-[10px] text-rose-400/70">Del</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Delete Non-Empty Subfolder Confirmation Dialog */}
+      {confirmDeleteSubfolder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setConfirmDeleteSubfolder(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#12151c] p-5 shadow-2xl"
+          >
+            <h3 className="text-sm font-semibold text-zinc-100">
+              确认删除文件夹「{confirmDeleteSubfolder.name}」？
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+              该文件夹包含{' '}
+              {confirmDeleteSubfolder.subCount > 0
+                ? `${confirmDeleteSubfolder.subCount} 个子文件夹和 `
+                : ''}
+              {confirmDeleteSubfolder.fileCount} 个文件，删除后将一并移除这些记录（不影响硬盘原文件）。
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteSubfolder(null)}
+                className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmDeleteSubfolder
+                  setConfirmDeleteSubfolder(null)
+                  if (onDeleteSubfolder(target.folderId, target.fullPath)) {
+                    setCurrentSubPath((prev) =>
+                      remapPathAfterSubfolderDelete(prev, target.fullPath),
+                    )
+                    clearSelection()
+                  }
+                }}
+                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Delete Course Confirmation Dialog */}
       {confirmDeleteFolder && (
         <div
@@ -2085,6 +3364,111 @@ export function LibraryView({
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+function SubfolderTreeBranch({
+  folderId,
+  nodes,
+  activeFolderId,
+  currentSubPath,
+  expandedKeys,
+  dragOverKey,
+  onToggleExpand,
+  onNavigate,
+  onDragOverKey,
+  onDropTarget,
+}: {
+  folderId: string
+  nodes: FolderTreeNode[]
+  activeFolderId: string
+  currentSubPath: string
+  expandedKeys: Set<string>
+  dragOverKey: string | null
+  onToggleExpand: (key: string) => void
+  onNavigate: (subPath: string) => void
+  onDragOverKey: (key: string | null) => void
+  onDropTarget: (targetSubPath: string, dt: DataTransfer) => void
+}) {
+  return (
+    <div className="space-y-0.5 pl-3.5">
+      {nodes.map((node) => {
+        const key = `sub:${folderId}:${node.fullPath}`
+        const isExpanded = expandedKeys.has(key)
+        const isActive = activeFolderId === folderId && currentSubPath === node.fullPath
+        const isDropTarget = dragOverKey === key
+        const hasChildren = node.children.length > 0
+
+        return (
+          <div key={key} className="space-y-0.5">
+            <div
+              onClick={() => onNavigate(node.fullPath)}
+              onDragOver={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                onDragOverKey(key)
+              }}
+              onDragLeave={() => onDragOverKey(null)}
+              onDrop={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                onDropTarget(node.fullPath, e.dataTransfer)
+              }}
+              className={`flex cursor-pointer items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[11.5px] transition ${
+                isDropTarget
+                  ? 'bg-blue-500/15 text-blue-200 ring-1 ring-blue-500/50'
+                  : isActive
+                    ? 'bg-zinc-800/90 text-zinc-100'
+                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggleExpand(key)
+                  }}
+                  className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 ${
+                    !hasChildren ? 'invisible' : ''
+                  }`}
+                >
+                  {isExpanded ? (
+                    <ChevronDown className="h-2.5 w-2.5" />
+                  ) : (
+                    <ChevronRight className="h-2.5 w-2.5" />
+                  )}
+                </button>
+                {isActive ? (
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-300/90" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-amber-300/65" />
+                )}
+                <span className="truncate">{node.name}</span>
+              </div>
+              {node.totalDocCount > 0 && (
+                <span className="shrink-0 text-[10px] text-zinc-500">{node.totalDocCount}</span>
+              )}
+            </div>
+
+            {isExpanded && hasChildren && (
+              <SubfolderTreeBranch
+                folderId={folderId}
+                nodes={node.children}
+                activeFolderId={activeFolderId}
+                currentSubPath={currentSubPath}
+                expandedKeys={expandedKeys}
+                dragOverKey={dragOverKey}
+                onToggleExpand={onToggleExpand}
+                onNavigate={onNavigate}
+                onDragOverKey={onDragOverKey}
+                onDropTarget={onDropTarget}
+              />
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
