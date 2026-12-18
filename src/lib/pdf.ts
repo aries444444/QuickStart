@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { reconstructLineWithScripts, type BoxToken } from './scriptGeometry'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -118,58 +119,86 @@ export async function renderPdfPageOffscreen(
 interface TextItemLike {
   str?: string
   hasEOL?: boolean
+  width?: number
+  height?: number
   transform?: number[]
 }
 
 /**
- * Extracts text from a PDF page's native text layer while reconstructing clean line breaks and paragraphs.
+ * Extracts text from a PDF page's native text layer while preserving superscripts,
+ * subscripts, and clean paragraph breaks using 2D bounding-box geometry.
  */
 export async function extractNativeTextFromPage(
   pdf: LoadedPdf,
   pageNumber: number,
 ): Promise<string> {
   const page = await pdf.getPage(pageNumber)
+  const viewport = page.getViewport({ scale: 1.0 })
   const textContent = await page.getTextContent()
   const items = textContent.items as TextItemLike[]
 
-  const lines: string[] = []
-  let currentLine = ''
-  let lastY: number | null = null
-
+  const tokens: BoxToken[] = []
   for (const item of items) {
     const str = item.str ?? ''
-    const y = item.transform ? item.transform[5] : null
-
-    if (lastY !== null && y !== null && Math.abs(y - lastY) > 5) {
-      if (currentLine.trim()) lines.push(currentLine.trim())
-      // Larger vertical gap -> paragraph break
-      if (Math.abs(y - lastY) > 22) {
-        lines.push('')
-      }
-      currentLine = str
-    } else {
-      if (currentLine && str && !currentLine.endsWith(' ') && !str.startsWith(' ')) {
-        currentLine += ' ' + str
-      } else {
-        currentLine += str
-      }
-    }
-
-    if (item.hasEOL) {
-      if (currentLine.trim()) lines.push(currentLine.trim())
-      currentLine = ''
-      lastY = null
-    } else if (y !== null) {
-      lastY = y
-    }
+    if (!str.trim() || !item.transform) continue
+    const [, , , d, tx, ty] = item.transform
+    const fontSize = Math.abs(d) || Math.abs(item.height ?? 11) || 11
+    const w = Math.max(item.width ?? str.length * fontSize * 0.5, 1)
+    const yBottom = viewport.height - ty
+    const yTop = yBottom - fontSize
+    tokens.push({
+      text: str,
+      x0: tx,
+      y0: yTop,
+      x1: tx + w,
+      y1: yBottom,
+      fontSize,
+    })
   }
 
-  if (currentLine.trim()) {
-    lines.push(currentLine.trim())
+  if (!tokens.length) return ''
+
+  // Group into visual lines (allowing vertical tolerance for superscripts & subscripts)
+  const visualLines: BoxToken[][] = []
+  for (const tok of tokens) {
+    const tokH = Math.max(tok.y1 - tok.y0, 1)
+    const tokMid = (tok.y0 + tok.y1) / 2
+    let matched: BoxToken[] | null = null
+    for (const line of visualLines) {
+      const top = Math.min(...line.map((t) => t.y0))
+      const bottom = Math.max(...line.map((t) => t.y1))
+      const span = Math.max(bottom - top, tokH)
+      if (tokMid >= top - span * 0.45 && tokMid <= bottom + span * 0.45) {
+        matched = line
+        break
+      }
+    }
+    if (matched) matched.push(tok)
+    else visualLines.push([tok])
   }
 
-  return lines
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  visualLines.sort((a, b) => Math.min(...a.map((t) => t.y0)) - Math.min(...b.map((t) => t.y0)))
+
+  const out: string[] = []
+  let prevBottom: number | null = null
+  for (const line of visualLines) {
+    line.sort((a, b) => a.x0 - b.x0)
+    const top = Math.min(...line.map((t) => t.y0))
+    const bottom = Math.max(...line.map((t) => t.y1))
+    const refH = Math.max(...line.map((t) => t.y1 - t.y0), 10)
+    for (let i = 1; i < line.length; i++) {
+      const gap = line[i].x0 - line[i - 1].x1
+      line[i].spaceBefore =
+        gap > refH * 0.22 || line[i - 1].text.endsWith(' ') || line[i].text.startsWith(' ')
+    }
+    const text = reconstructLineWithScripts(line)
+    if (!text) continue
+    if (prevBottom !== null && top - prevBottom > refH * 1.15) {
+      out.push('')
+    }
+    out.push(text)
+    prevBottom = bottom
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }

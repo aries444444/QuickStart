@@ -32,6 +32,7 @@ import {
 import { formatFileSize, getDocumentKindMeta } from '../lib/documents'
 import { saveExportFile } from '../lib/export'
 import { runTesseractOcr } from '../lib/ocr'
+import { extractFormattedPdfSelection } from '../lib/scriptGeometry'
 import {
   detectPreferredSpeechLang,
   loadPreferredEnglishAccent,
@@ -865,10 +866,17 @@ export function DocumentReader({
     if (useAreaDragMode) return
 
     const sel = window.getSelection()
-    const quote = sel?.toString().trim() ?? ''
-    if (!quote || !sel || sel.rangeCount === 0) return
+    const rawQuote = sel?.toString().trim() ?? ''
+    if (!rawQuote || !sel || sel.rangeCount === 0) return
 
     const range = sel.getRangeAt(0)
+    // Preserve superscripts & subscripts on PDF text selections via 2D span geometry
+    const formattedPdfQuote =
+      activeDoc?.kind === 'pdf'
+        ? extractFormattedPdfSelection(range, textLayerRef.current)
+        : null
+    const quote = formattedPdfQuote || rawQuote
+
     const rangeRect = range.getBoundingClientRect()
     const anchorX = rangeRect.width > 0 ? rangeRect.left + rangeRect.width / 2 : e.clientX
     const anchorY = rangeRect.height > 0 ? rangeRect.bottom : e.clientY

@@ -301,6 +301,8 @@ const SUPERSCRIPT_DIGITS: Record<string, string> = {
   '⁺': '+',
   'ⁿ': 'n',
   'ⁱ': 'i',
+  'ᵀ': 'T',
+  '⁎': '*',
 }
 
 const SUBSCRIPT_DIGITS: Record<string, string> = {
@@ -314,10 +316,25 @@ const SUBSCRIPT_DIGITS: Record<string, string> = {
   '₇': '7',
   '₈': '8',
   '₉': '9',
+  '₊': '+',
+  '₋': '-',
+  'ₐ': 'a',
+  'ₑ': 'e',
+  'ₕ': 'h',
   'ᵢ': 'i',
   'ⱼ': 'j',
   'ₖ': 'k',
+  'ₗ': 'l',
+  'ₘ': 'm',
   'ₙ': 'n',
+  'ₒ': 'o',
+  'ₚ': 'p',
+  'ᵣ': 'r',
+  'ₛ': 's',
+  'ₜ': 't',
+  'ᵤ': 'u',
+  'ᵥ': 'v',
+  'ₓ': 'x',
 }
 
 export function detectPreferredSpeechLang(text: string): SpeechLang {
@@ -351,11 +368,11 @@ function convertStructuredMath(input: string, lang: SpeechLang): string {
   out = out.replace(/\\\[|\\\]|\\\(|\\\)/g, ' ')
 
   // Normalize Unicode superscripts & subscripts to ^ and _ notation
-  out = out.replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ⁿⁱ]+)/g, (m) => {
+  out = out.replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ⁿⁱᵀ⁎]+)/g, (m) => {
     const mapped = [...m].map((ch) => SUPERSCRIPT_DIGITS[ch] ?? ch).join('')
     return `^{${mapped}}`
   })
-  out = out.replace(/([₀₁₂₃₄₅₆₇₈₉ᵢⱼₖₙ]+)/g, (m) => {
+  out = out.replace(/([₀₁₂₃₄₅₆₇₈₉₊₋ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ]+)/g, (m) => {
     const mapped = [...m].map((ch) => SUBSCRIPT_DIGITS[ch] ?? ch).join('')
     return `_{${mapped}}`
   })
