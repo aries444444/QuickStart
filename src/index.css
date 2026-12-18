@@ -14,6 +14,19 @@
   }
 }
 
+/* Frameless integrated desktop titlebar drag region (Antigravity / VS Code style) */
+.qs-titlebar-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.qs-titlebar-no-drag,
+.qs-titlebar-drag button,
+.qs-titlebar-drag input,
+.qs-titlebar-drag select,
+.qs-titlebar-drag a {
+  -webkit-app-region: no-drag;
+}
+
 /* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

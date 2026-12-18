@@ -57,6 +57,7 @@ import {
   formatStudyDuration,
   saveCourseMap,
 } from '../lib/learnerTelemetry'
+import { AiModelConfigFields } from './AiModelConfigFields'
 import { renderMarkdownWithMath } from '../lib/markdownMath'
 import { getDocumentReadingState } from '../lib/storage'
 import type {
@@ -1127,70 +1128,12 @@ export function StudentAgentDock({
                 保存
               </button>
             </div>
-            <p className="text-[11px] text-zinc-500">
-              点选下方预设后粘贴 API Key 即可在「云端」模式直连（无需后端）：
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                {
-                  label: 'Gemini',
-                  baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-                  model: 'gemini-2.5-flash',
-                },
-                {
-                  label: 'OpenAI',
-                  baseUrl: 'https://api.openai.com/v1',
-                  model: 'gpt-4o-mini',
-                },
-                {
-                  label: 'DeepSeek',
-                  baseUrl: 'https://api.deepseek.com/v1',
-                  model: 'deepseek-chat',
-                },
-                {
-                  label: '硅基流动',
-                  baseUrl: 'https://api.siliconflow.cn/v1',
-                  model: 'Qwen/Qwen2.5-72B-Instruct',
-                },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() =>
-                    setByok((p) => ({
-                      ...p,
-                      baseUrl: preset.baseUrl,
-                      model: preset.model,
-                    }))
-                  }
-                  className={`rounded-md border px-2 py-0.5 text-[10.5px] transition-colors ${
-                    byok.baseUrl.includes(preset.baseUrl.replace(/^https?:\/\//, '').split('/')[0])
-                      ? 'border-blue-500/50 bg-blue-500/15 text-blue-300'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <input
-              value={byok.baseUrl}
-              onChange={(e) => setByok((p) => ({ ...p, baseUrl: e.target.value }))}
-              placeholder="Base URL (如 https://api.deepseek.com/v1)"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 outline-none"
-            />
-            <input
-              value={byok.model}
-              onChange={(e) => setByok((p) => ({ ...p, model: e.target.value }))}
-              placeholder="Model (如 deepseek-chat / Qwen/Qwen2.5-72B-Instruct)"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 outline-none"
-            />
-            <input
-              type="password"
-              value={byok.apiKey}
-              onChange={(e) => setByok((p) => ({ ...p, apiKey: e.target.value }))}
-              placeholder="API Key (sk-...)"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 outline-none"
+            <AiModelConfigFields
+              compact
+              baseUrl={byok.baseUrl}
+              model={byok.model}
+              apiKey={byok.apiKey}
+              onChange={(patch) => setByok((p) => ({ ...p, ...patch }))}
             />
           </div>
 

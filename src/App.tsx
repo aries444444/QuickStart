@@ -48,7 +48,7 @@ const StudentAgentDock = lazy(() =>
 )
 import { detectDocumentKind } from './lib/documents'
 import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf'
-import { syncDownloadDirToDesktop } from './lib/export'
+import { getDesktopBridge, syncDownloadDirToDesktop } from './lib/export'
 import {
   deleteUploadedDocuments,
   loadAllUploadedDocuments,
@@ -1001,7 +1001,15 @@ export function App() {
       )}
 
       {/* Top Production Bar: Dashboard Valve + Learning Notes Tab (+ Open Doc Tabs) | Parallel Manual & Settings */}
-      <header className="sticky top-0 z-30 flex h-12 items-end justify-between border-b border-zinc-800/90 bg-[#090b0f] px-3 pt-1.5">
+      <header
+        className={`qs-titlebar-drag sticky top-0 z-30 flex h-12 items-end justify-between border-b border-zinc-800/90 bg-[#090b0f] pt-1.5 ${
+          getDesktopBridge()?.isDesktop
+            ? getDesktopBridge()?.platform === 'darwin'
+              ? 'pl-[80px] pr-3'
+              : 'pl-3 pr-[144px]'
+            : 'px-3'
+        }`}
+      >
         <div className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto">
           {/* Return to Dashboard */}
           <button
@@ -1039,7 +1047,7 @@ export function App() {
                     handleCloseTab(tab.docId)
                   }
                 }}
-                className={`group flex max-w-[200px] shrink-0 cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3 py-2 text-xs transition ${
+                className={`qs-titlebar-no-drag group flex max-w-[200px] shrink-0 cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3 py-2 text-xs transition ${
                   isActive
                     ? 'border-zinc-800 bg-[#111318] text-zinc-100'
                     : 'border-transparent bg-transparent text-zinc-400 hover:bg-zinc-900/70 hover:text-zinc-200'

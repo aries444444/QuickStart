@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -358,6 +358,7 @@ async function createWindow() {
     const startUrl = devUrl || (await startStaticServer())
 
     configureAppMenu()
+    nativeTheme.themeSource = 'dark'
 
     session.defaultSession.on('will-download', (_, item) => {
       if (configuredDownloadDir) {
@@ -379,6 +380,16 @@ async function createWindow() {
       title: 'QuickStart',
       backgroundColor: '#0c0e12',
       autoHideMenuBar: true,
+      ...(process.platform === 'darwin'
+        ? { titleBarStyle: 'hiddenInset' }
+        : {
+            titleBarStyle: 'hidden',
+            titleBarOverlay: {
+              color: '#090b0f',
+              symbolColor: '#a1a1aa',
+              height: 47,
+            },
+          }),
       show: true,
       ...(fs.existsSync(ICON_PATH) ? { icon: ICON_PATH } : {}),
       webPreferences: {

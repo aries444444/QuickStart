@@ -11,6 +11,7 @@ import {
   Settings,
   StickyNote,
 } from 'lucide-react'
+import { getDesktopBridge } from '../lib/export'
 import { PORTAL_MODULES, type PortalModuleDefinition } from '../services/modules'
 import type {
   BackendHealth,
@@ -77,8 +78,16 @@ export function DashboardView({
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0c0e12] text-zinc-100">
-      {/* Minimalist Top Bar */}
-      <header className="flex h-12 items-center justify-between border-b border-zinc-800/90 bg-[#090b0f] px-5">
+      {/* Minimalist Top Bar (integrated dark frameless titlebar on desktop) */}
+      <header
+        className={`qs-titlebar-drag flex h-12 items-center justify-between border-b border-zinc-800/90 bg-[#090b0f] ${
+          getDesktopBridge()?.isDesktop
+            ? getDesktopBridge()?.platform === 'darwin'
+              ? 'pl-[80px] pr-5'
+              : 'pl-5 pr-[144px]'
+            : 'px-5'
+        }`}
+      >
         <div className="flex items-center gap-2.5">
           <div className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-100 text-[11px] font-bold text-zinc-950">
             Q

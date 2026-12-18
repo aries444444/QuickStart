@@ -12,6 +12,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { AiModelConfigFields } from './AiModelConfigFields'
 import { getDesktopBridge, openDownloadFolder, pickDownloadFolder } from '../lib/export'
 import { clearAllReadingStates, loadReadingStateMap } from '../lib/storage'
 import { BUILTIN_TOOLS } from '../services/registry'
@@ -244,34 +245,20 @@ export function SettingsView({
 
               <div className="space-y-3 border-t border-zinc-800/80 pt-4">
                 <p className="text-xs font-medium text-zinc-300">
-                  自定义 API（可选，支持 OpenAI / DeepSeek / Ollama）
+                  云端 / 自定义模型 API（供 AI 导师与划词翻译共用）
                 </p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    value={settings.aiApiBaseUrl}
-                    onChange={(e) =>
-                      onUpdateSettings({ ...settings, aiApiBaseUrl: e.target.value })
-                    }
-                    placeholder="https://api.openai.com/v1"
-                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
-                  />
-                  <input
-                    value={settings.aiModel}
-                    onChange={(e) =>
-                      onUpdateSettings({ ...settings, aiModel: e.target.value })
-                    }
-                    placeholder="gpt-4o-mini"
-                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
-                  />
-                </div>
-                <input
-                  type="password"
-                  value={settings.aiApiKey}
-                  onChange={(e) =>
-                    onUpdateSettings({ ...settings, aiApiKey: e.target.value })
+                <AiModelConfigFields
+                  baseUrl={settings.aiApiBaseUrl}
+                  model={settings.aiModel}
+                  apiKey={settings.aiApiKey}
+                  onChange={(patch) =>
+                    onUpdateSettings({
+                      ...settings,
+                      ...(patch.baseUrl !== undefined ? { aiApiBaseUrl: patch.baseUrl } : {}),
+                      ...(patch.model !== undefined ? { aiModel: patch.model } : {}),
+                      ...(patch.apiKey !== undefined ? { aiApiKey: patch.apiKey } : {}),
+                    })
                   }
-                  placeholder="API Key"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-600"
                 />
               </div>
             </div>
