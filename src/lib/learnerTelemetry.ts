@@ -30,9 +30,21 @@ export interface DocumentTelemetry {
   updatedAt: string
 }
 
+export interface ReviewTopicRecord {
+  id: string
+  folderId: string
+  topic: string
+  contextHint?: string
+  createdAt: string
+  lastReviewedAt: string
+  intervalDays: number
+  reviewCount: number
+}
+
 export interface LearnerTelemetryStore {
   docs: Record<string, DocumentTelemetry>
   lookupsByCourse: Record<string, LookupRecord[]>
+  reviewTopicsByCourse?: Record<string, ReviewTopicRecord[]>
   dismissedTips: string[]
   updatedAt: string
 }
@@ -61,6 +73,7 @@ export interface DotSuggestion {
   title: string
   detail: string
   prompt: string
+  reviewTopicId?: string
 }
 
 export interface CourseLearnerProfile {
@@ -91,6 +104,7 @@ function emptyStore(): LearnerTelemetryStore {
   return {
     docs: {},
     lookupsByCourse: {},
+    reviewTopicsByCourse: {},
     dismissedTips: [],
     updatedAt: new Date().toISOString(),
   }
@@ -106,6 +120,10 @@ export function loadTelemetryStore(): LearnerTelemetryStore {
       lookupsByCourse:
         parsed.lookupsByCourse && typeof parsed.lookupsByCourse === 'object'
           ? parsed.lookupsByCourse
+          : {},
+      reviewTopicsByCourse:
+        parsed.reviewTopicsByCourse && typeof parsed.reviewTopicsByCourse === 'object'
+          ? parsed.reviewTopicsByCourse
           : {},
       dismissedTips: Array.isArray(parsed.dismissedTips) ? parsed.dismissedTips : [],
       updatedAt: parsed.updatedAt || new Date().toISOString(),
@@ -131,6 +149,68 @@ export function clearCourseTelemetry(folderId: string): void {
     if (rec.folderId === folderId) delete store.docs[docId]
   }
   delete store.lookupsByCourse[folderId]
+  if (store.reviewTopicsByCourse) delete store.reviewTopicsByCourse[folderId]
+  saveTelemetryStore(store)
+}
+
+/**
+ * Silently logs a meaningful question/topic so it can resurface days later
+ * as a gentle, non-intrusive spaced-review prompt on the empty chat screen.
+ */
+export function recordStudyQuestionTopic(
+  folderId: string,
+  questionText: string,
+  contextHint?: string,
+): void {
+  const clean = questionText
+    .replace(/【[^】]+】/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (clean.length < 4) return
+
+  const topic = clean.slice(0, 34)
+  const store = loadTelemetryStore()
+  if (!store.reviewTopicsByCourse) store.reviewTopicsByCourse = {}
+  const list = store.reviewTopicsByCourse[folderId] ?? []
+  const norm = topic.toLowerCase()
+  const now = new Date().toISOString()
+
+  const existing = list.find(
+    (item) =>
+      item.topic.toLowerCase() === norm ||
+      item.topic.toLowerCase().includes(norm.slice(0, 12)),
+  )
+  if (existing) {
+    existing.lastReviewedAt = now
+    existing.contextHint = contextHint || existing.contextHint
+  } else {
+    list.unshift({
+      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      folderId,
+      topic,
+      contextHint,
+      createdAt: now,
+      lastReviewedAt: now,
+      intervalDays: 1,
+      reviewCount: 0,
+    })
+  }
+  store.reviewTopicsByCourse[folderId] = list.slice(0, 24)
+  saveTelemetryStore(store)
+}
+
+const SPACED_INTERVALS_DAYS = [1, 3, 7, 14, 30]
+
+export function advanceReviewTopic(folderId: string, topicId: string): void {
+  const store = loadTelemetryStore()
+  const list = store.reviewTopicsByCourse?.[folderId]
+  if (!list) return
+  const target = list.find((t) => t.id === topicId)
+  if (!target) return
+  target.reviewCount += 1
+  target.lastReviewedAt = new Date().toISOString()
+  target.intervalDays =
+    SPACED_INTERVALS_DAYS[Math.min(target.reviewCount, SPACED_INTERVALS_DAYS.length - 1)]
   saveTelemetryStore(store)
 }
 
@@ -488,6 +568,29 @@ export function buildCourseLearnerProfile(params: {
         prompt: `我在读《${courseName}》时反复查了这几个词/概念：${terms.join('、')}。请用一条清晰的知识主线把它们串联起来，解释它们之间的联系和常见考法。`,
       })
     }
+  }
+
+  // Gentle spaced-review prompt: mix at most 1 due past topic into the empty-chat prompt list
+  const reviewTopics = telemetry.reviewTopicsByCourse?.[folderId] ?? []
+  const nowMs = Date.now()
+  const dueTopic = reviewTopics.find((t) => {
+    const elapsedMs = nowMs - new Date(t.lastReviewedAt).getTime()
+    const dueMs = Math.max(12, t.intervalDays * 24) * 3600 * 1000
+    return Number.isFinite(elapsedMs) && elapsedMs >= dueMs && !dismissed.has(`review-${t.id}`)
+  })
+  if (dueTopic && suggestions.length < 3) {
+    const daysAgo = Math.max(
+      1,
+      Math.round((nowMs - new Date(dueTopic.lastReviewedAt).getTime()) / (24 * 3600 * 1000)),
+    )
+    suggestions.push({
+      id: `review-${dueTopic.id}`,
+      tag: '顺手复测',
+      title: dueTopic.topic,
+      detail: `${daysAgo} 天前学过${dueTopic.contextHint ? ` · ${dueTopic.contextHint}` : ''}，做 1 道小变式巩固记忆`,
+      prompt: `我之前在《${courseName}》问过「${dueTopic.topic}」${dueTopic.contextHint ? `（相关资料：${dueTopic.contextHint}）` : ''}。请给我出 1 道简短的概念辨析或变式小题（先别给答案），帮我自测是否已经真正掌握。`,
+      reviewTopicId: dueTopic.id,
+    })
   }
 
   return {

@@ -880,6 +880,40 @@ export function App() {
 
   void docOverrides
 
+  const handleSaveAgentToNewNote = useCallback(
+    (payload: { title: string; content: string; folderId: string }) => {
+      const targetFolderId = payload.folderId || activeFolderId || folders[0]?.id
+      if (!targetFolderId) {
+        notify('请先创建一个课程文件夹', 'info')
+        return
+      }
+      const created = handleCreateNote(targetFolderId, payload.title, payload.content)
+      notify(`已存为新笔记「${created.title}」`, 'success')
+    },
+    [activeFolderId, folders, handleCreateNote, notify],
+  )
+
+  const handleSaveAgentToPageAnnotation = useCallback(
+    (payload: { docId: string; pageNumber: number; quote: string; comment: string }) => {
+      const now = new Date().toISOString()
+      const newAnn: DocumentAnnotation = {
+        id: `ann-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        docId: payload.docId,
+        pageNumber: payload.pageNumber,
+        quote: payload.quote,
+        comment: payload.comment,
+        color: 'blue',
+        rects: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      const prevList = annotationsMap[payload.docId] ?? []
+      handleChangeAnnotations(payload.docId, [...prevList, newAnn])
+      notify(`已钉到第 ${payload.pageNumber} 页批注`, 'success')
+    },
+    [annotationsMap, handleChangeAnnotations, notify],
+  )
+
   const toastBanner = toast ? (
     <div
       className={`fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
@@ -954,6 +988,7 @@ export function App() {
               annotationsMap={annotationsMap}
               activeDoc={null}
               qsSettings={settings}
+              onSaveToNewNote={handleSaveAgentToNewNote}
               onNotify={notify}
             />
           </Suspense>
@@ -1235,6 +1270,8 @@ export function App() {
             annotationsMap={annotationsMap}
             activeDoc={currentOpenDoc}
             qsSettings={settings}
+            onSaveToNewNote={handleSaveAgentToNewNote}
+            onSaveToPageAnnotation={handleSaveAgentToPageAnnotation}
             onNotify={notify}
           />
         </Suspense>

@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   ArrowUp,
   BookOpen,
+  BookmarkPlus,
   Brain,
   Check,
   CheckCircle2,
@@ -14,11 +15,13 @@ import {
   Copy,
   Download,
   FileText,
+  Highlighter,
   History,
   Laptop,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
+  NotebookPen,
   PanelRight,
   Pencil,
   Pin,
@@ -65,12 +68,15 @@ import {
   type ArchivedConversation,
 } from '../lib/chatArchive'
 import { saveExportFile } from '../lib/export'
+import { formatRagPromptContext, retrieveCourseContext } from '../lib/courseRag'
 import {
+  advanceReviewTopic,
   buildAdaptivePromptContext,
   buildCourseLearnerProfile,
   clearCourseTelemetry,
   dismissSuggestionTip,
   formatStudyDuration,
+  recordStudyQuestionTopic,
   saveCourseMap,
 } from '../lib/learnerTelemetry'
 import { AiModelConfigFields } from './AiModelConfigFields'
@@ -99,6 +105,13 @@ export interface StudentAgentDockProps {
   annotationsMap: Record<string, DocumentAnnotation[]>
   activeDoc?: DocumentItem | null
   qsSettings: AppSettings
+  onSaveToNewNote?: (payload: { title: string; content: string; folderId: string }) => void
+  onSaveToPageAnnotation?: (payload: {
+    docId: string
+    pageNumber: number
+    quote: string
+    comment: string
+  }) => void
   onNotify?: (text: string, type?: 'info' | 'success' | 'error') => void
 }
 
@@ -114,6 +127,8 @@ export function StudentAgentDock({
   annotationsMap,
   activeDoc,
   qsSettings,
+  onSaveToNewNote,
+  onSaveToPageAnnotation,
   onNotify,
 }: StudentAgentDockProps) {
   const [baseUrl, setBaseUrl] = useState<string>(() => loadAgentBaseUrl())
@@ -151,6 +166,9 @@ export function StudentAgentDock({
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [distillMenu, setDistillMenu] = useState<{ msgId: string; selectedText: string } | null>(
+    null,
+  )
   const [compressingMap, setCompressingMap] = useState(false)
   const [telemetryTick, setTelemetryTick] = useState(0)
 
@@ -353,6 +371,31 @@ export function StudentAgentDock({
     sendingRef.current = true
 
     const adaptiveCtx = buildAdaptivePromptContext(learnerProfile, activeDoc, currentReadingPage)
+
+    // Pure-frontend Zero-Backend Course RAG (Okapi BM25 across all docs, notes & annotations in this course)
+    const ragResult = retrieveCourseContext({
+      query: rawText,
+      folderId: activeFolder?.id ?? '',
+      documents,
+      notes,
+      annotationsMap,
+      activeDocId: activeDoc?.id,
+      topK: 4,
+    })
+    const ragPromptBlock = formatRagPromptContext(ragResult)
+    const fullAdaptiveCtx = [adaptiveCtx, ragPromptBlock].filter(Boolean).join('\n\n')
+
+    // Silently record meaningful questions into the spaced-review ledger (non-intrusive)
+    if (!overridePrompt) {
+      recordStudyQuestionTopic(
+        learnerProfile.folderId,
+        rawText,
+        activeDoc
+          ? `${activeDoc.title}${currentReadingPage ? ` P${currentReadingPage}` : ''}`
+          : undefined,
+      )
+    }
+
     let enrichedMessage = rawText
     if (attachDocContext && activeDoc) {
       const ctxHeader = docExcerpt
@@ -568,12 +611,32 @@ export function StudentAgentDock({
     }
 
     try {
+      if (ragResult.hits.length > 0) {
+        upsertTrace({
+          id: 'local-course-rag',
+          kind: 'tool_result',
+          title: `课程资料检索 (${ragResult.hits.length} 处 · ${ragResult.elapsedMs}ms)`,
+          detail: ragResult.hits
+            .map((h, i) => `[${i + 1}] ${h.chunk.citationLabel} — ${h.chunk.text.slice(0, 72)}...`)
+            .join('\n'),
+          status: 'done',
+        })
+      }
       if (useByokDirect) {
-        await streamByokCloudChat(byok, prevMessagesForByok, adaptiveCtx, callbacks, ctrl.signal)
+        await streamByokCloudChat(
+          byok,
+          prevMessagesForByok,
+          fullAdaptiveCtx,
+          callbacks,
+          ctrl.signal,
+        )
       } else {
-        // Inject compact adaptive context quietly for backend too
-        const backendMsg = adaptiveCtx
-          ? `${enrichedMessage}\n\n[学习画像参考] ${adaptiveCtx.replace(/\n+/g, ' | ').slice(0, 600)}`
+        // Inject compact adaptive + RAG context quietly for local backend too
+        const backendRagHint = ragResult.hits.length
+          ? `\n[课程出处] ${ragResult.hits.map((h) => `${h.chunk.citationLabel}: ${h.chunk.text.slice(0, 140)}`).join(' | ').slice(0, 600)}`
+          : ''
+        const backendMsg = adaptiveCtx || backendRagHint
+          ? `${enrichedMessage}\n\n[学习画像参考] ${adaptiveCtx.replace(/\n+/g, ' | ').slice(0, 500)}${backendRagHint}`
           : enrichedMessage
         await streamQuickStartAgent(
           baseUrl,
@@ -852,11 +915,22 @@ export function StudentAgentDock({
                       >
                         <button
                           type="button"
-                          onClick={() => void handleSend(sug.prompt)}
+                          onClick={() => {
+                            if (sug.reviewTopicId) {
+                              advanceReviewTopic(learnerProfile.folderId, sug.reviewTopicId)
+                            }
+                            void handleSend(sug.prompt)
+                          }}
                           className="w-full text-left pr-5"
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="shrink-0 whitespace-nowrap rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-300">
+                            <span
+                              className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                sug.reviewTopicId
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-blue-500/15 text-blue-300'
+                              }`}
+                            >
                               {sug.tag}
                             </span>
                             <span className="text-[12.5px] font-medium text-zinc-200 truncate">
@@ -869,7 +943,12 @@ export function StudentAgentDock({
                         </button>
                         <button
                           type="button"
-                          onClick={() => dismissSuggestionTip(sug.id)}
+                          onClick={() => {
+                            if (sug.reviewTopicId) {
+                              advanceReviewTopic(learnerProfile.folderId, sug.reviewTopicId)
+                            }
+                            dismissSuggestionTip(sug.id)
+                          }}
                           className="absolute top-2.5 right-2.5 rounded p-0.5 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-zinc-300"
                           title="忽略此建议"
                         >
@@ -927,7 +1006,13 @@ export function StudentAgentDock({
                       <div className="text-xs text-zinc-500 animate-pulse">正在思考...</div>
                     ) : null}
                     {!isLastStreaming && msg.content && (
-                      <div className="flex items-center gap-2.5 pt-0.5 opacity-0 group-hover:opacity-100 transition-opacity text-[11px] text-zinc-500">
+                      <div
+                        className={`relative flex items-center gap-2.5 pt-0.5 transition-opacity text-[11px] text-zinc-500 ${
+                          distillMenu?.msgId === msg.id
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={async () => {
@@ -947,6 +1032,105 @@ export function StudentAgentDock({
                             </>
                           )}
                         </button>
+
+                        {(onSaveToNewNote || (activeDoc && onSaveToPageAnnotation)) && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onMouseDown={(e) => {
+                                // Capture highlighted snippet BEFORE button focus clears text selection
+                                e.preventDefault()
+                                const sel = window.getSelection()?.toString().trim() || ''
+                                setDistillMenu((curr) =>
+                                  curr?.msgId === msg.id
+                                    ? null
+                                    : { msgId: msg.id, selectedText: sel },
+                                )
+                              }}
+                              className="inline-flex items-center gap-1 hover:text-zinc-200"
+                              title="沉淀为当前页批注或独立新笔记（划选文字可只存选中片段）"
+                            >
+                              <BookmarkPlus className="h-3 w-3" /> 沉淀
+                            </button>
+
+                            {distillMenu?.msgId === msg.id && (
+                              <div className="absolute bottom-6 left-0 z-30 w-52 rounded-xl border border-zinc-700/90 bg-[#12151e] p-1.5 shadow-2xl">
+                                <div className="flex items-center justify-between px-2 py-1 text-[10px] text-zinc-400">
+                                  <span>
+                                    {distillMenu.selectedText
+                                      ? `沉淀选中片段 (${distillMenu.selectedText.length} 字)`
+                                      : '沉淀整条回答'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDistillMenu(null)}
+                                    className="rounded p-0.5 hover:bg-zinc-800 hover:text-zinc-200"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+
+                                {activeDoc && onSaveToPageAnnotation && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const body = distillMenu.selectedText || msg.content.trim()
+                                      const prevUser = messages[idx - 1]?.role === 'user'
+                                        ? messages[idx - 1].content.trim()
+                                        : ''
+                                      onSaveToPageAnnotation({
+                                        docId: activeDoc.id,
+                                        pageNumber: currentReadingPage ?? 1,
+                                        quote: prevUser
+                                          ? `AI 点拨：${prevUser.slice(0, 60)}`
+                                          : `AI 点拨 · P${currentReadingPage ?? 1}`,
+                                        comment: body,
+                                      })
+                                      setDistillMenu(null)
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-zinc-200 hover:bg-zinc-800 transition-colors"
+                                  >
+                                    <Highlighter className="h-3.5 w-3.5 text-blue-400 shrink-0" />
+                                    <span className="truncate">
+                                      钉到当前页批注 (P{currentReadingPage ?? 1})
+                                    </span>
+                                  </button>
+                                )}
+
+                                {onSaveToNewNote && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const body = distillMenu.selectedText || msg.content.trim()
+                                      const prevUser = messages[idx - 1]?.role === 'user'
+                                        ? messages[idx - 1].content.replace(/\s+/g, ' ').trim()
+                                        : ''
+                                      const noteTitle =
+                                        (prevUser || activeSession?.title || 'AI 学习沉淀').slice(
+                                          0,
+                                          28,
+                                        )
+                                      const md = prevUser
+                                        ? `> 问题：${prevUser}\n\n${body}`
+                                        : body
+                                      onSaveToNewNote({
+                                        folderId: activeFolder?.id ?? '',
+                                        title: noteTitle,
+                                        content: md,
+                                      })
+                                      setDistillMenu(null)
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-zinc-200 hover:bg-zinc-800 transition-colors"
+                                  >
+                                    <NotebookPen className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                    <span>存为独立新笔记</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {msg.modelUsed && <span className="font-mono">{msg.modelUsed}</span>}
                       </div>
                     )}
