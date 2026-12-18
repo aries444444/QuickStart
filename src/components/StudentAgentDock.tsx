@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
+  Archive,
+  ArchiveRestore,
   ArrowUp,
   BookOpen,
   Brain,
@@ -10,6 +12,7 @@ import {
   ChevronRight,
   Cloud,
   Copy,
+  Download,
   FileText,
   History,
   Laptop,
@@ -17,9 +20,11 @@ import {
   MessageSquare,
   MessageSquarePlus,
   PanelRight,
+  Pencil,
   Pin,
   PinOff,
   RefreshCw,
+  Search,
   Settings2,
   Sparkles,
   Square,
@@ -33,22 +38,33 @@ import {
   loadAgentBaseUrl,
   loadAgentRunTarget,
   loadByokConfig,
-  loadLocalByokChats,
   saveAgentBaseUrl,
   saveAgentRunTarget,
   saveByokConfig,
-  saveLocalByokChats,
   streamByokCloudChat,
   streamQuickStartAgent,
   type AgentHealth,
   type AgentMessage,
   type AgentModelEntry,
   type AgentRunTarget,
-  type AgentSession,
   type AgentTraceEvent,
   type AgentTrainingStatus,
   type ByokConfig,
 } from '../api/agentClient'
+import {
+  deleteArchivedConversation,
+  formatConversationMarkdown,
+  groupConversationsByTime,
+  loadChatArchive,
+  matchesConversationQuery,
+  mergeRemoteSessionsIntoArchive,
+  saveConversationMessages,
+  setLastActiveConversationId,
+  updateArchivedConversationMeta,
+  upsertArchivedConversation,
+  type ArchivedConversation,
+} from '../lib/chatArchive'
+import { saveExportFile } from '../lib/export'
 import {
   buildAdaptivePromptContext,
   buildCourseLearnerProfile,
@@ -108,11 +124,28 @@ export function StudentAgentDock({
   const [width, setWidth] = useState<number>(416)
 
   const [health, setHealth] = useState<AgentHealth | null>(null)
-  const [sessions, setSessions] = useState<AgentSession[]>([])
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<AgentMessage[]>([])
+  const [sessions, setSessions] = useState<ArchivedConversation[]>(() => loadChatArchive().sessions)
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
+    const store = loadChatArchive()
+    const target = store.sessions.find(
+      (s) => s.id === store.lastActiveSessionId && !s.archived,
+    )
+    return target?.id ?? null
+  })
+  const [messages, setMessages] = useState<AgentMessage[]>(() => {
+    const store = loadChatArchive()
+    const target = store.sessions.find(
+      (s) => s.id === store.lastActiveSessionId && !s.archived,
+    )
+    return target ? (store.messagesBySession[target.id] ?? []) : []
+  })
   const [models, setModels] = useState<AgentModelEntry[]>([])
   const [training, setTraining] = useState<AgentTrainingStatus | null>(null)
+
+  const [historyQuery, setHistoryQuery] = useState('')
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'course' | 'archived'>('all')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
 
   const [attachDocContext, setAttachDocContext] = useState<boolean>(false)
   const [input, setInput] = useState('')
@@ -128,10 +161,15 @@ export function StudentAgentDock({
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
+  const messagesRef = useRef<AgentMessage[]>(messages)
   const skipNextHistoryFetchRef = useRef<string | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const draggingWidthRef = useRef(false)
   const prevUserSelectRef = useRef<string>('')
+
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
 
   const courseName = activeFolder?.name || '综合学习'
 
@@ -189,17 +227,15 @@ export function StudentAgentDock({
         if (mRes) setModels(mRes.models)
         setTraining(tRes)
 
-        const localStore = loadLocalByokChats()
-        const mergedSessions = [
-          ...(sRes?.sessions ?? []),
-          ...localStore.sessions.filter(
-            (ls) => !(sRes?.sessions ?? []).some((rs) => rs.id === ls.id),
-          ),
-        ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        setSessions(mergedSessions)
+        if (sRes?.sessions) {
+          const merged = mergeRemoteSessionsIntoArchive(sRes.sessions)
+          setSessions(merged.sessions)
+        } else {
+          setSessions(loadChatArchive().sessions)
+        }
       } catch {
         setHealth(null)
-        setSessions(loadLocalByokChats().sessions)
+        setSessions(loadChatArchive().sessions)
       }
     },
     [baseUrl],
@@ -212,6 +248,7 @@ export function StudentAgentDock({
   }, [open, refreshBackend])
 
   useEffect(() => {
+    setLastActiveConversationId(activeSessionId)
     if (!activeSessionId) {
       setMessages([])
       return
@@ -220,19 +257,23 @@ export function StudentAgentDock({
       skipNextHistoryFetchRef.current = null
       return
     }
+    const localCached = loadChatArchive().messagesBySession[activeSessionId] ?? []
+    setMessages(localCached)
     if (activeSessionId.startsWith('byok-')) {
-      const store = loadLocalByokChats()
-      setMessages(store.messagesBySession[activeSessionId] ?? [])
       return
     }
     let cancelled = false
     agentApi
       .getMessages(baseUrl, activeSessionId)
       .then((res) => {
-        if (!cancelled) setMessages(res.messages)
+        if (!cancelled && res.messages.length > 0) {
+          setMessages(res.messages)
+          const updated = saveConversationMessages(activeSessionId, res.messages)
+          setSessions(updated.sessions)
+        }
       })
       .catch(() => {
-        if (!cancelled) setMessages([])
+        // Keep local cached archive messages seamlessly when backend is offline
       })
     return () => {
       cancelled = true
@@ -348,20 +389,20 @@ export function StudentAgentDock({
     if (useByokDirect) {
       if (!sessionId || !sessionId.startsWith('byok-')) {
         sessionId = `byok-${Date.now()}`
-        const created: AgentSession = {
+        const created: ArchivedConversation = {
           id: sessionId,
           title: safeTitle,
           subject: safeSubject,
           mode: 'explain',
+          source: 'cloud',
+          modelUsed: byok.model,
           createdAt: now,
           updatedAt: now,
         }
         skipNextHistoryFetchRef.current = sessionId
         setActiveSessionId(sessionId)
-        setSessions((prev) => [created, ...prev])
-        const localStore = loadLocalByokChats()
-        localStore.sessions = [created, ...localStore.sessions].slice(0, 40)
-        saveLocalByokChats(localStore)
+        const updated = upsertArchivedConversation(created, [])
+        setSessions(updated.sessions)
       }
     } else {
       if (!sessionId || sessionId.startsWith('byok-')) {
@@ -374,7 +415,14 @@ export function StudentAgentDock({
           sessionId = created.id
           skipNextHistoryFetchRef.current = created.id
           setActiveSessionId(created.id)
-          setSessions((prev) => [created, ...prev])
+          const updated = upsertArchivedConversation(
+            {
+              ...created,
+              source: runTarget === 'cloud' ? 'cloud' : 'local',
+            },
+            [],
+          )
+          setSessions(updated.sessions)
         } catch (err) {
           sendingRef.current = false
           const detail = err instanceof Error ? err.message : '连接失败'
@@ -417,13 +465,19 @@ export function StudentAgentDock({
       content: m.id === userMsg.id ? enrichedMessage : m.content,
     }))
 
+    const initialNextMessages = [...messages, userMsg, asstMsg]
+    messagesRef.current = initialNextMessages
     setInput('')
     setSubTab('chat')
-    setMessages((prev) => [...prev, userMsg, asstMsg])
+    setMessages(initialNextMessages)
+    // Persist user prompt immediately so it is never lost even if app closes mid-stream
+    const afterSendArchive = saveConversationMessages(sessionId, [...messages, userMsg])
+    setSessions(afterSendArchive.sessions)
     setStreaming(true)
 
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    let finalModelUsed: string | undefined = useByokDirect ? byok.model : undefined
 
     const upsertTrace = (evt: AgentTraceEvent) => {
       setMessages((prev) =>
@@ -483,6 +537,7 @@ export function StudentAgentDock({
           prev.map((m) => (m.id === asstId ? { ...m, content: m.content + d.text } : m)),
         ),
       onDone: (d: { messageId: string; fullText: string; modelUsed: string }) => {
+        if (d.modelUsed) finalModelUsed = d.modelUsed
         setMessages((prev) => {
           const next = prev.map((m) =>
             m.id === asstId
@@ -494,21 +549,22 @@ export function StudentAgentDock({
                 }
               : m,
           )
-          if (useByokDirect && sessionId) {
-            const store = loadLocalByokChats()
-            store.messagesBySession[sessionId] = next
-            store.sessions = store.sessions.map((s) =>
-              s.id === sessionId ? { ...s, updatedAt: new Date().toISOString() } : s,
-            )
-            saveLocalByokChats(store)
+          messagesRef.current = next
+          if (sessionId) {
+            const archived = saveConversationMessages(sessionId, next, d.modelUsed)
+            setSessions(archived.sessions)
           }
           return next
         })
       },
       onError: (msg: string) =>
-        setMessages((prev) =>
-          prev.map((m) => (m.id === asstId ? { ...m, content: m.content || `请求出错：${msg}` } : m)),
-        ),
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === asstId ? { ...m, content: m.content || `请求出错：${msg}` } : m,
+          )
+          messagesRef.current = next
+          return next
+        }),
     }
 
     try {
@@ -536,8 +592,8 @@ export function StudentAgentDock({
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setMessages((prev) =>
-          prev.map((m) =>
+        setMessages((prev) => {
+          const next = prev.map((m) =>
             m.id === asstId
               ? {
                   ...m,
@@ -546,10 +602,20 @@ export function StudentAgentDock({
                     `${err instanceof Error ? err.message : '请求失败，请检查「设置」中的模型配置'}`,
                 }
               : m,
-          ),
-        )
+          )
+          messagesRef.current = next
+          return next
+        })
       }
     } finally {
+      // Guarantee completed, partial (stopped), or error turns are archived locally
+      if (sessionId) {
+        const cleanMsgs = messagesRef.current.filter(
+          (m) => m.role === 'user' || m.content.trim().length > 0,
+        )
+        const archived = saveConversationMessages(sessionId, cleanMsgs, finalModelUsed)
+        setSessions(archived.sessions)
+      }
       sendingRef.current = false
       setStreaming(false)
       abortRef.current = null
@@ -576,6 +642,66 @@ export function StudentAgentDock({
     } finally {
       setCompressingMap(false)
     }
+  }
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null
+  const archiveMessages = subTab === 'history' ? loadChatArchive().messagesBySession : {}
+  const activeCount = sessions.filter((s) => !s.archived).length
+  const courseCount = sessions.filter((s) => !s.archived && s.subject === courseName).length
+  const archivedCount = sessions.filter((s) => Boolean(s.archived)).length
+
+  const filteredSessions =
+    subTab === 'history'
+      ? sessions.filter((s) => {
+          if (historyFilter === 'archived') {
+            if (!s.archived) return false
+          } else {
+            if (s.archived) return false
+            if (historyFilter === 'course' && s.subject !== courseName) return false
+          }
+          return matchesConversationQuery(s, archiveMessages[s.id], historyQuery)
+        })
+      : []
+  const groupedSessions =
+    subTab === 'history'
+      ? groupConversationsByTime(filteredSessions, {
+          showArchivedOnly: historyFilter === 'archived',
+        })
+      : []
+
+  const handleExportSession = async (s: ArchivedConversation) => {
+    let msgs = loadChatArchive().messagesBySession[s.id] ?? []
+    if (msgs.length === 0 && !s.id.startsWith('byok-')) {
+      try {
+        const res = await agentApi.getMessages(baseUrl, s.id)
+        msgs = res.messages
+      } catch {
+        // Fallback to empty
+      }
+    }
+    if (msgs.length === 0) {
+      onNotify?.('该对话暂无可导出的消息', 'info')
+      return
+    }
+    const md = formatConversationMarkdown(s, msgs)
+    const res = await saveExportFile({
+      fileName: `${s.title.slice(0, 32)}.md`,
+      content: md,
+      mimeType: 'text/markdown;charset=utf-8',
+      settings: qsSettings,
+    })
+    onNotify?.(
+      res.savedPath ? `已导出至 ${res.savedPath}` : `已导出对话「${s.title}」`,
+      'success',
+    )
+  }
+
+  const handleCommitRename = (sessionId: string) => {
+    const clean = renameDraft.trim()
+    setRenamingId(null)
+    if (!clean) return
+    const updated = updateArchivedConversationMeta(sessionId, { title: clean })
+    setSessions(updated.sessions)
   }
 
   const containerClass = pinned
@@ -611,10 +737,17 @@ export function StudentAgentDock({
                   : 'bg-amber-400'
             }`}
           />
-          <span className="text-xs font-semibold tracking-tight text-zinc-100 truncate">
-            AI 导师
+          <button
+            type="button"
+            onClick={() => setSubTab((t) => (t === 'history' ? 'chat' : 'history'))}
+            className="text-xs font-semibold tracking-tight text-zinc-100 truncate hover:text-blue-300 transition-colors text-left"
+            title={activeSession ? `当前对话：${activeSession.title}（点击切换历史对话）` : 'AI 导师'}
+          >
+            {activeSession ? activeSession.title : 'AI 导师'}
+          </button>
+          <span className="text-[10.5px] text-zinc-500 truncate shrink-0 max-w-[96px]">
+            {courseName}
           </span>
-          <span className="text-[10.5px] text-zinc-500 truncate">{courseName}</span>
         </div>
 
         <div className="flex items-center gap-0.5">
@@ -1043,68 +1176,245 @@ export function StudentAgentDock({
         </div>
       )}
 
-      {/* TAB 3: History */}
+      {/* TAB 3: Agent-Platform Conversation Manager */}
       {subTab === 'history' && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-400">对话历史 ({sessions.length})</span>
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {/* Top Search + New Chat */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                value={historyQuery}
+                onChange={(e) => setHistoryQuery(e.target.value)}
+                placeholder="搜索对话、课程或内容..."
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-1.5 pl-8 pr-7 text-[11.5px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+              />
+              {historyQuery && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleNewChat}
-              className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800"
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-950 hover:bg-white transition-colors"
             >
-              + 新对话
+              <MessageSquarePlus className="h-3 w-3" />
+              新对话
             </button>
           </div>
-          {sessions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
-              暂无历史对话
-            </div>
-          ) : (
-            sessions.map((s) => (
-              <div
-                key={s.id}
-                onClick={() => {
-                  abortRef.current?.abort()
-                  setActiveSessionId(s.id)
-                  setSubTab('chat')
-                }}
-                className={`group flex items-center justify-between rounded-xl border px-3 py-2 cursor-pointer transition-colors ${
-                  s.id === activeSessionId
-                    ? 'border-zinc-700 bg-zinc-800/80'
-                    : 'border-zinc-800/70 bg-zinc-900/40 hover:bg-zinc-900'
+
+          {/* Filter Pills */}
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {(
+              [
+                { id: 'all', label: `全部 ${activeCount}` },
+                { id: 'course', label: `${courseName} ${courseCount}` },
+                { id: 'archived', label: `已归档 ${archivedCount}` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setHistoryFilter(f.id)}
+                className={`rounded-md px-2 py-1 transition-colors truncate max-w-[140px] ${
+                  historyFilter === f.id
+                    ? 'bg-zinc-800 text-zinc-100 font-medium'
+                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
                 }`}
               >
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-zinc-200 truncate">{s.title}</div>
-                  <div className="text-[11px] text-zinc-500 mt-0.5">
-                    {s.subject} · {s.id.startsWith('byok-') ? '云端直连' : '本地服务'}
-                  </div>
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Grouped Conversation List */}
+          {groupedSessions.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
+              {historyQuery
+                ? '没有匹配的对话'
+                : historyFilter === 'archived'
+                  ? '暂无已归档对话'
+                  : '暂无历史对话，发送消息后会自动存档'}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {groupedSessions.map(({ group, items }) => (
+                <div key={group} className="space-y-1.5">
+                  <div className="px-1 text-[10.5px] font-medium text-zinc-500">{group}</div>
+                  {items.map((s) => {
+                    const isActive = s.id === activeSessionId
+                    const isRenaming = renamingId === s.id
+                    return (
+                      <div
+                        key={s.id}
+                        onClick={() => {
+                          if (isRenaming) return
+                          abortRef.current?.abort()
+                          setActiveSessionId(s.id)
+                          setSubTab('chat')
+                        }}
+                        className={`group rounded-xl border px-3 py-2 cursor-pointer transition-colors ${
+                          isActive
+                            ? 'border-zinc-700 bg-zinc-800/80'
+                            : 'border-zinc-800/70 bg-zinc-900/40 hover:bg-zinc-900'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            {isRenaming ? (
+                              <input
+                                autoFocus
+                                value={renameDraft}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onBlur={() => handleCommitRename(s.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    handleCommitRename(s.id)
+                                  } else if (e.key === 'Escape') {
+                                    setRenamingId(null)
+                                  }
+                                }}
+                                className="w-full rounded border border-zinc-600 bg-zinc-950 px-1.5 py-0.5 text-xs text-zinc-100 outline-none"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {s.pinned && (
+                                  <Pin className="h-2.5 w-2.5 shrink-0 text-blue-400" />
+                                )}
+                                <span className="text-xs font-medium text-zinc-200 truncate">
+                                  {s.title}
+                                </span>
+                              </div>
+                            )}
+                            <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-zinc-500 truncate">
+                              <span className="truncate max-w-[96px]">{s.subject}</span>
+                              <span>·</span>
+                              <span>{s.source === 'cloud' ? '云端' : '本地'}</span>
+                              {s.modelUsed && (
+                                <>
+                                  <span>·</span>
+                                  <span className="truncate font-mono max-w-[110px]">
+                                    {s.modelUsed}
+                                  </span>
+                                </>
+                              )}
+                              {typeof s.messageCount === 'number' && s.messageCount > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <span className="shrink-0">{s.messageCount} 条</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Hover Action Bar */}
+                          {!isRenaming && (
+                            <div
+                              className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {!s.archived && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = updateArchivedConversationMeta(s.id, {
+                                      pinned: !s.pinned,
+                                    })
+                                    setSessions(updated.sessions)
+                                  }}
+                                  className={`rounded p-1 hover:bg-zinc-800 ${
+                                    s.pinned ? 'text-blue-400' : 'text-zinc-400 hover:text-zinc-200'
+                                  }`}
+                                  title={s.pinned ? '取消置顶' : '置顶'}
+                                >
+                                  {s.pinned ? (
+                                    <PinOff className="h-3 w-3" />
+                                  ) : (
+                                    <Pin className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingId(s.id)
+                                  setRenameDraft(s.title)
+                                }}
+                                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                                title="重命名"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextArchived = !s.archived
+                                  const updated = updateArchivedConversationMeta(s.id, {
+                                    archived: nextArchived,
+                                    ...(nextArchived ? { pinned: false } : {}),
+                                  })
+                                  setSessions(updated.sessions)
+                                  if (nextArchived && activeSessionId === s.id) {
+                                    setActiveSessionId(null)
+                                    setMessages([])
+                                  }
+                                  onNotify?.(
+                                    nextArchived ? '已归档该对话' : '已恢复到对话列表',
+                                    'info',
+                                  )
+                                }}
+                                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                                title={s.archived ? '取消归档' : '归档'}
+                              >
+                                {s.archived ? (
+                                  <ArchiveRestore className="h-3 w-3" />
+                                ) : (
+                                  <Archive className="h-3 w-3" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleExportSession(s)}
+                                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                                title="导出 Markdown"
+                              >
+                                <Download className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!s.id.startsWith('byok-')) {
+                                    await agentApi.deleteSession(baseUrl, s.id).catch(() => undefined)
+                                  }
+                                  const updated = deleteArchivedConversation(s.id)
+                                  setSessions(updated.sessions)
+                                  if (activeSessionId === s.id) {
+                                    setActiveSessionId(null)
+                                    setMessages([])
+                                  }
+                                }}
+                                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-rose-400"
+                                title="删除"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
-                <button
-                  type="button"
-                  onClick={async (e) => {
-                    e.stopPropagation()
-                    if (s.id.startsWith('byok-')) {
-                      const store = loadLocalByokChats()
-                      store.sessions = store.sessions.filter((x) => x.id !== s.id)
-                      delete store.messagesBySession[s.id]
-                      saveLocalByokChats(store)
-                    } else {
-                      await agentApi.deleteSession(baseUrl, s.id).catch(() => undefined)
-                    }
-                    setSessions((prev) => prev.filter((x) => x.id !== s.id))
-                    if (activeSessionId === s.id) {
-                      setActiveSessionId(null)
-                      setMessages([])
-                    }
-                  }}
-                  className="opacity-0 group-hover:opacity-70 hover:!opacity-100 hover:text-rose-400 p-1"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       )}
