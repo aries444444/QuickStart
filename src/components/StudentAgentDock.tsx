@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowUp,
   BookOpen,
   BookmarkPlus,
@@ -237,6 +238,11 @@ export function StudentAgentDock({
   const sendingRef = useRef<boolean>(false)
   const messagesRef = useRef<AgentMessage[]>(messages)
   const skipNextHistoryFetchRef = useRef<string | null>(null)
+  const chatScrollRef = useRef<HTMLDivElement | null>(null)
+  const autoScrollRef = useRef<boolean>(true)
+  const programmaticScrollRef = useRef<boolean>(false)
+  const scrollRafRef = useRef<number | null>(null)
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const draggingWidthRef = useRef(false)
@@ -365,6 +371,8 @@ export function StudentAgentDock({
 
   useEffect(() => {
     setLastActiveConversationId(activeSessionId)
+    autoScrollRef.current = true
+    setShowScrollToBottom(false)
     if (!activeSessionId) {
       setMessages([])
       return
@@ -377,8 +385,38 @@ export function StudentAgentDock({
     setMessages(localCached)
   }, [activeSessionId])
 
+  const pinChatToBottom = (smooth = false) => {
+    const el = chatScrollRef.current
+    if (!el) return
+    programmaticScrollRef.current = true
+    if (smooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      window.setTimeout(() => {
+        programmaticScrollRef.current = false
+      }, 260)
+    } else {
+      el.scrollTop = el.scrollHeight
+      requestAnimationFrame(() => {
+        programmaticScrollRef.current = false
+      })
+    }
+  }
+
+  // Only follow new output while the user is already anchored at the bottom; never fight upward scroll
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (!autoScrollRef.current) return
+    if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current)
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      if (!autoScrollRef.current) return
+      pinChatToBottom(false)
+    })
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    }
   }, [messages, streaming])
 
   // Safe left-edge resize handle
@@ -914,6 +952,8 @@ export function StudentAgentDock({
 
       const initialNextMessages = [...baseMessages, userMsg, asstMsg]
       messagesRef.current = initialNextMessages
+      autoScrollRef.current = true
+      setShowScrollToBottom(false)
       setInput('')
       setSubTab('chat')
       setMessages(initialNextMessages)
@@ -1249,7 +1289,37 @@ export function StudentAgentDock({
       {/* TAB 1: Chat */}
       {subTab === 'chat' && (
         <>
-          <div className="flex-1 overflow-y-auto px-3.5 py-4 space-y-4">
+          <div className="relative flex-1 min-h-0 flex flex-col">
+          <div
+            ref={chatScrollRef}
+            onWheel={(e) => {
+              if (e.deltaY < 0) {
+                programmaticScrollRef.current = false
+                autoScrollRef.current = false
+                const el = e.currentTarget
+                if (el.scrollHeight > el.clientHeight + 40) {
+                  setShowScrollToBottom(true)
+                }
+              }
+            }}
+            onPointerDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect()
+              // Immediately yield if user grabs the scrollbar thumb
+              if (e.clientX >= rect.right - 18) {
+                programmaticScrollRef.current = false
+                autoScrollRef.current = false
+              }
+            }}
+            onScroll={(e) => {
+              if (programmaticScrollRef.current) return
+              const el = e.currentTarget
+              const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+              const nearBottom = distFromBottom <= 36
+              autoScrollRef.current = nearBottom
+              setShowScrollToBottom(!nearBottom && el.scrollHeight > el.clientHeight + 80)
+            }}
+            className="flex-1 overflow-y-auto px-3.5 py-4 space-y-4"
+          >
             {messages.length === 0 ? (
               <div className="pt-8 space-y-4">
                 <div className="px-0.5 text-xs text-zinc-500">{courseName}</div>
@@ -1554,6 +1624,23 @@ export function StudentAgentDock({
               })
             )}
             <div ref={bottomRef} />
+          </div>
+
+          {showScrollToBottom && (
+            <button
+              type="button"
+              onClick={() => {
+                autoScrollRef.current = true
+                setShowScrollToBottom(false)
+                pinChatToBottom(true)
+              }}
+              className="absolute bottom-3 right-3.5 z-20 inline-flex h-7 w-7 items-center justify-center rounded-full border border-zinc-700/90 bg-[#12151e]/95 text-zinc-300 shadow-lg transition hover:border-zinc-500 hover:text-white"
+              title="回到底部"
+              aria-label="回到底部"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+          )}
           </div>
 
           {/* Ultra-Minimal Floating Composer: ONLY [本地 | 云端] + Send */}
