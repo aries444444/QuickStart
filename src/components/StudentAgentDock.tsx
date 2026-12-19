@@ -228,6 +228,7 @@ export function StudentAgentDock({
   const [slashDismissed, setSlashDismissed] = useState(false)
 
   const skillFileInputRef = useRef<HTMLInputElement | null>(null)
+  const skillFolderInputRef = useRef<HTMLInputElement | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
@@ -2157,10 +2158,20 @@ export function StudentAgentDock({
                       <button
                         type="button"
                         onClick={() => skillFileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white"
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white"
+                        title="导入 .zip 扩展包或单个/多个 .md / SKILL.md 文件"
                       >
                         <Upload className="h-3 w-3" />
-                        导入 .zip
+                        导入文件
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => skillFolderInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white"
+                        title="导入整个本地 Skill 文件夹"
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                        文件夹
                       </button>
                       <input
                         ref={skillFileInputRef}
@@ -2180,6 +2191,31 @@ export function StudentAgentDock({
                           } catch (err) {
                             onNotify?.(
                               err instanceof Error ? err.message : '导入扩展包失败',
+                              'error',
+                            )
+                          } finally {
+                            e.target.value = ''
+                          }
+                        }}
+                      />
+                      <input
+                        ref={skillFolderInputRef}
+                        type="file"
+                        multiple
+                        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = e.target.files
+                          if (!files || files.length === 0) return
+                          try {
+                            const parsed = await parseSkillPackFiles(files)
+                            const next = installSkillPack(parsed)
+                            setInstalledSkills(next)
+                            setSkillBindTick((t) => t + 1)
+                            onNotify?.(`已导入扩展包「${parsed.manifest.name}」`, 'success')
+                          } catch (err) {
+                            onNotify?.(
+                              err instanceof Error ? err.message : '导入文件夹失败',
                               'error',
                             )
                           } finally {

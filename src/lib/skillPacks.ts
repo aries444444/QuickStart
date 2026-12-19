@@ -166,7 +166,7 @@ export function formatSkillPackStatusLines(folderId: string, discipline?: Course
   const packs = enabledPacks(folderId, discipline)
   if (!packs.length) return ['- 当前课程未启用教材包']
   return packs.map(({ manifest, chapters }) =>
-    `- 《${manifest.name}》 · ${chapters.length} 章 · v${manifest.version}`)
+    `- 《${manifest.name}》（${chapters.length} 章，v${manifest.version}）`)
 }
 
 type PackFile = { path: string; read: () => Promise<string> }
@@ -175,6 +175,15 @@ const tooLarge = '教材包过大，请拆分后导入。'
 
 function heading(text: string) {
   return /^#[ \t]+(.+)$/m.exec(text)?.[1].trim()
+}
+
+function parseSkillFrontmatter(text: string): { name?: string; description?: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.trim())
+  if (!match) return { body: text.trim() }
+  const fm = match[1]
+  const name = /^name:\s*(.+)$/m.exec(fm)?.[1]?.trim().replace(/^['"]|['"]$/g, '')
+  const description = /^description:\s*(.+)$/m.exec(fm)?.[1]?.trim().replace(/^['"]|['"]$/g, '')
+  return { name, description, body: match[2].trim() }
 }
 
 async function parseFiles(files: PackFile[], fallbackName?: string, sourceUrl?: string): Promise<InstalledSkillPack> {
@@ -201,15 +210,28 @@ async function parseFiles(files: PackFile[], fallbackName?: string, sourceUrl?: 
     const id = file.path.replace(/^chapters\//i, '').replace(/\.md$/i, '')
     chapters.push({ id, fileName, title: heading(content) || fileName.slice(0, -3), content })
   }
-  if (!chapters.length) throw new Error('未找到非空的 Markdown 章节。')
-  const overview = (await overviewFile?.read())?.trim() ?? ''
+  const rawOverview = (await overviewFile?.read())?.trim() ?? ''
+  const fmOverview = parseSkillFrontmatter(rawOverview)
+  const overview = fmOverview.body
+  // Allow importing a standalone SKILL.md (with optional YAML frontmatter) without a separate chapters/ folder
+  if (!chapters.length && overview) {
+    const title = fmOverview.name || heading(overview) || fallbackName?.trim() || 'SKILL'
+    chapters.push({ id: 'skill', fileName: 'SKILL.md', title, content: overview })
+  }
+  if (!chapters.length) throw new Error('未找到非空的 Markdown 章节或 SKILL.md。')
   let manifest: unknown
   if (manifests.length) {
     manifest = JSON.parse((await manifests[0].read()).replace(/^\uFEFF/, ''))
   } else {
-    const name = fallbackName?.trim() || heading(overview) || root.split('/').at(-2) || chapters[0].title
-    manifest = { id: name.toLowerCase().replace(/\s+/g, '-'), name, version: '1.0.0',
-      description: '', discipline: 'general', sources: [] }
+    const name = fmOverview.name || fallbackName?.trim() || heading(overview) || root.split('/').at(-2) || chapters[0].title
+    manifest = {
+      id: name.toLowerCase().replace(/\s+/g, '-'),
+      name,
+      version: '1.0.0',
+      description: fmOverview.description || '',
+      discipline: 'general',
+      sources: [],
+    }
   }
   if (!isManifest(manifest)) throw new Error('manifest.json 中的教材包信息不完整或格式有误。')
   return {
@@ -424,7 +446,7 @@ export async function retrieveSkillPackContext(
     ...packsUsed.flatMap(({ manifest, overview }) => [
       `《${manifest.name}》导读\n${overview.slice(0, 450)}`,
       ...hits.filter((hit) => hit.packId === manifest.id).map((hit) => `【${hit.chapterTitle}】\n${hit.content}`),
-      ...manifest.sources.map((s) => `来源 · ${s.title} ${s.url}`),
+      ...manifest.sources.map((s) => `来源：${s.title} ${s.url}`),
     ]),
   ].join('\n') : ''
   return { packsUsed, hits, promptBlock }
