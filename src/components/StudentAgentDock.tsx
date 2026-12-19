@@ -534,12 +534,12 @@ export function StudentAgentDock({
         const lines = [
           `**当前上下文状态**`,
           `- 模型：\`${byok.model}\``,
-          `- 有效上下文：${activeHistory.length} 条消息（约 ${activeTokens} tokens）${hasCompact ? ` · 已压缩（共 ${totalChatMsgs} 条记录）` : ''}`,
-          `- 课程索引：《${courseName}》${folderDocs.length} 份资料 · ${indexedPages} 页已提取`,
+          `- 有效上下文：${activeHistory.length} 条消息（约 ${activeTokens} tokens）${hasCompact ? `，已压缩（共 ${totalChatMsgs} 条记录）` : ''}`,
+          `- 课程索引：《${courseName}》${folderDocs.length} 份资料，已提取 ${indexedPages} 页`,
           ...(disciplinePack
             ? [`- 学科参考：${disciplinePack.label}（已配备 ${disciplinePack.docs.length} 份参考文档）`]
             : []),
-          `- 长期记忆：活跃 ${memStats.active} 条（常驻偏好 ${memStats.pinnedPreferences}${memStats.archived > 0 ? ` · 已归档 ${memStats.archived}` : ''}）`,
+          `- 长期记忆：活跃 ${memStats.active} 条（常驻偏好 ${memStats.pinnedPreferences}${memStats.archived > 0 ? `，已归档 ${memStats.archived}` : ''}）`,
           `- MCP 工具：${connectedMcp.length > 0 ? `${connectedMcp.length} 个服务已连接（${mcpToolsCount} 个外部工具）` : '未连接外部服务'}`,
         ]
         appendNotice(lines.join('\n'))
@@ -626,7 +626,7 @@ export function StudentAgentDock({
           `**MCP 工具服务**`,
           ...statuses.map(
             (s) =>
-              `- **${s.name}**：${s.connected ? `已连接 · ${s.toolCount} 个工具` : s.error || '离线'}`,
+              `- **${s.name}**：${s.connected ? `已连接（${s.toolCount} 个工具）` : s.error || '离线'}`,
           ),
           ...(tools.length > 0
             ? ['', `可用工具：${tools.map((t) => `\`${t.name}\``).join('、')}`]
@@ -1644,10 +1644,10 @@ export function StudentAgentDock({
                   className="w-full text-left rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-2 hover:border-zinc-700 transition-colors"
                 >
                   <div className="text-xs font-medium text-zinc-200 truncate">
-                    {h.docTitle} · 第 {h.pageNumber} 页
+                    {h.docTitle}（第 {h.pageNumber} 页）
                   </div>
                   <div className="text-[10.5px] text-zinc-500 mt-0.5">
-                    停留 {formatStudyDuration(h.activeSeconds)} · 回翻 {h.revisits} 次 · 查词{' '}
+                    停留 {formatStudyDuration(h.activeSeconds)}，回翻 {h.revisits} 次，查词{' '}
                     {h.lookups} 次
                   </div>
                 </button>
@@ -1874,21 +1874,15 @@ export function StudentAgentDock({
                                 </span>
                               </div>
                             )}
-                            <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-zinc-500 truncate">
+                            <div className="mt-1 flex items-center gap-2 text-[10.5px] text-zinc-500 truncate">
                               <span className="truncate max-w-[110px]">{s.subject}</span>
                               {sanitizeDisplayModel(s.modelUsed) && (
-                                <>
-                                  <span>·</span>
-                                  <span className="truncate font-mono max-w-[120px]">
-                                    {sanitizeDisplayModel(s.modelUsed)}
-                                  </span>
-                                </>
+                                <span className="truncate font-mono max-w-[120px] text-zinc-400">
+                                  {sanitizeDisplayModel(s.modelUsed)}
+                                </span>
                               )}
                               {typeof s.messageCount === 'number' && s.messageCount > 0 && (
-                                <>
-                                  <span>·</span>
-                                  <span className="shrink-0">{s.messageCount} 条</span>
-                                </>
+                                <span className="shrink-0">{s.messageCount} 条</span>
                               )}
                             </div>
                           </div>
@@ -2179,7 +2173,7 @@ function CompactCheckpointCard({
           <span>
             上下文已压缩
             {meta
-              ? ` · ${meta.compactedCount} 条 → 摘要${savedPct !== null && savedPct > 0 ? `（约省 ${savedPct}%）` : ''}`
+              ? `（${meta.compactedCount} 条 → 摘要${savedPct !== null && savedPct > 0 ? `，约省 ${savedPct}%` : ''}）`
               : ''}
           </span>
           {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}

@@ -590,8 +590,8 @@ export function buildCourseLearnerProfile(params: {
       suggestions.push({
         id,
         tag: '卡壳页强化',
-        title: `${h.docTitle} · 第 ${h.pageNumber} 页`,
-        detail: `${reasons.join(' · ')}，适合做 2 分钟直觉梳理与变式自测`,
+        title: `${h.docTitle}（第 ${h.pageNumber} 页）`,
+        detail: `${reasons.join('，')}，适合做 2 分钟直觉梳理与变式自测`,
         prompt: `我在《${courseName}》的「${h.docTitle}」第 ${h.pageNumber} 页停留较久（${reasons.join('，')}）。请先帮我用通俗直觉梳理这一页的核心逻辑，再出一道针对性小测题帮我确认是否真的懂了。`,
       })
     }
@@ -622,7 +622,7 @@ export function buildCourseLearnerProfile(params: {
         id,
         tag: '高频查词串联',
         title: `串联 ${terms.length} 个高频查词概念`,
-        detail: terms.join(' · '),
+        detail: terms.join('、'),
         prompt: `我在读《${courseName}》时反复查了这几个词/概念：${terms.join('、')}。请用一条清晰的知识主线把它们串联起来，解释它们之间的联系和常见考法。`,
       })
     }
@@ -645,7 +645,7 @@ export function buildCourseLearnerProfile(params: {
       id: `review-${dueTopic.id}`,
       tag: '顺手复测',
       title: dueTopic.topic,
-      detail: `${daysAgo} 天前学过${dueTopic.contextHint ? ` · ${dueTopic.contextHint}` : ''}，做 1 道小变式巩固记忆`,
+      detail: `${daysAgo} 天前学过${dueTopic.contextHint ? `（${dueTopic.contextHint}）` : ''}，做 1 道小变式巩固记忆`,
       prompt: `我之前在《${courseName}》问过「${dueTopic.topic}」${dueTopic.contextHint ? `（相关资料：${dueTopic.contextHint}）` : ''}。请给我出 1 道简短的概念辨析或变式小题（先别给答案），帮我自测是否已经真正掌握。`,
       reviewTopicId: dueTopic.id,
     })

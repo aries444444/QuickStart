@@ -626,7 +626,7 @@ export function FloatingNotePad({
           ) : (
             <>
               <StickyNote className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-              <span className="text-xs font-semibold text-zinc-100">随手记 · 选择或新建笔记</span>
+              <span className="text-xs font-semibold text-zinc-100">随手记 — 选择或新建笔记</span>
             </>
           )}
         </div>

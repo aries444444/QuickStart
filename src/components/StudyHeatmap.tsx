@@ -157,13 +157,13 @@ export function StudyHeatmap({ annotationsMap, notes, onStartLearning }: StudyHe
 
           <span className="text-[11px] text-zinc-500">
             活跃 <span className="font-mono text-zinc-300">{data.activeDays}</span> 天
-            {data.totalMinutes > 0 && (
-              <>
-                {' '}
-                · 累计 <span className="font-mono text-zinc-300">{data.totalMinutes}</span> 分钟
-              </>
-            )}
           </span>
+
+          {data.totalMinutes > 0 && (
+            <span className="text-[11px] text-zinc-500">
+              累计 <span className="font-mono text-zinc-300">{data.totalMinutes}</span> 分钟
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -302,7 +302,7 @@ export function StudyHeatmap({ annotationsMap, notes, onStartLearning }: StudyHe
         <span>
           {selectedCell
             ? '点击同一天或 × 收起详情'
-            : '点击任意方块查看当日明细 · 悬停右侧色块可筛选强度'}
+            : '点击方块查看当日明细，悬停右侧色块可筛选强度'}
         </span>
 
         <div
@@ -400,7 +400,7 @@ export function StudyHeatmap({ annotationsMap, notes, onStartLearning }: StudyHe
                 >
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="font-medium text-zinc-300 shrink-0">{m.label}</span>
-                    <span className="text-zinc-500 truncate">{items.join(' · ')}</span>
+                    <span className="text-zinc-500 truncate">{items.join('，')}</span>
                   </div>
                   {m.monthKey === data.monthlyActivity[0].monthKey &&
                     data.monthlyActivity.length > 1 && (
@@ -441,7 +441,7 @@ export function StudyHeatmap({ annotationsMap, notes, onStartLearning }: StudyHe
           <div className="mt-0.5 text-[10.5px] text-zinc-400">
             {(() => {
               const parts = formatDaySummaryParts(hovered.cell)
-              return parts.length > 0 ? parts.join(' · ') : '无学习记录'
+              return parts.length > 0 ? parts.join('，') : '无学习记录'
             })()}
           </div>
         </div>

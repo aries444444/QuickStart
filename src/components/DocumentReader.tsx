@@ -2194,7 +2194,7 @@ export function DocumentReader({
                 / 符号
               </button>
             </div>
-            <span className="text-[10px] text-slate-500">支持 / 搜符号 · ;a 空格</span>
+            <span className="text-[10px] text-slate-500">支持 / 搜符号，;a 加空格快输</span>
           </div>
 
           <MathEnhancedTextarea

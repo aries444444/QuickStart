@@ -185,11 +185,11 @@ export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModal
                   </p>
                   <p className="mt-0.5 text-zinc-400">
                     {selectedFiles.length > 0
-                      ? `${selectedFiles.length} 份文件${subfolderCount > 0 ? ` · 保留 ${subfolderCount} 个子目录层级` : ''}（${Object.entries(
+                      ? `${selectedFiles.length} 份文件${subfolderCount > 0 ? `，保留 ${subfolderCount} 个子目录层级` : ''}（${Object.entries(
                           kindCounts,
                         )
                           .map(([k, v]) => `${k} ×${v}`)
-                          .join(' · ')}）`
+                          .join('、')}）`
                       : '未发现支持的文档格式，仍可创建空课程'}
                   </p>
                 </div>
@@ -269,7 +269,7 @@ export function CreateCourseModal({ open, onClose, onSubmit }: CreateCourseModal
             <input
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="例如：2026 秋季 · 讲义与作业整理"
+              placeholder="例如：2026 秋季，讲义与作业整理"
               className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
             />
           </div>

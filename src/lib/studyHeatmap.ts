@@ -346,5 +346,5 @@ export function buildStudyHeatmap(params: {
 const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
 export function formatChineseDay(d: Date): string {
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 · ${WEEKDAY_CN[d.getDay()]}`
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAY_CN[d.getDay()]}`
 }

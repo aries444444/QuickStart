@@ -1168,7 +1168,7 @@ export function LibraryView({
         </div>
 
         <div className="border-t border-zinc-800/80 px-3.5 py-2.5 text-[11px] text-zinc-500">
-          {folders.length} 个课程 · {documents.length} 文件 · {notes.length} 笔记
+          {folders.length} 个课程，{documents.length} 个文件，{notes.length} 篇笔记
         </div>
       </aside>
 
@@ -2000,7 +2000,7 @@ export function LibraryView({
 
                               <div className="col-span-2 text-[11px] text-zinc-400">
                                 {sub.subCount > 0
-                                  ? `${sub.subCount} 目录 · ${sub.fileCount} 文件`
+                                  ? `${sub.subCount} 个目录，${sub.fileCount} 个文件`
                                   : `${sub.fileCount} 个文件`}
                               </div>
 
@@ -2211,7 +2211,7 @@ export function LibraryView({
                                 className="col-span-3 flex items-center justify-end gap-1 text-[11px]"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <span className="mr-1.5 hidden font-mono text-zinc-500 sm:inline">
+                                <span className="mr-1.5 hidden whitespace-nowrap font-mono text-zinc-500 sm:inline">
                                   {formatFileSize(doc.sizeBytes)}
                                 </span>
 
@@ -2258,7 +2258,7 @@ export function LibraryView({
                                     <button
                                       type="button"
                                       onClick={() => onOpenDoc(doc)}
-                                      className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+                                      className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
                                       title="打开文档（也可双击）"
                                     >
                                       打开
@@ -2316,13 +2316,13 @@ export function LibraryView({
                 {/* Windows Explorer Bottom Status Bar */}
                 <div className="flex items-center justify-between border-t border-zinc-800/80 bg-[#0e1015] px-6 py-1.5 text-[11px] text-zinc-500">
                   <span>
-                    {directChildFolders.length} 个文件夹 · {filteredDocs.length} 个文件
-                    {totalSelectedCount > 0 ? ` · 已选中 ${totalSelectedCount} 项` : ''}
+                    {directChildFolders.length} 个文件夹，{filteredDocs.length} 个文件
+                    {totalSelectedCount > 0 ? `（已选 ${totalSelectedCount} 项）` : ''}
                   </span>
                   <span className="hidden sm:inline">
                     {clipboard
-                      ? `${clipboard.mode === 'cut' ? '已剪切' : '已复制'} ${clipboard.docIds.length + clipboard.subPaths.length} 项 · Ctrl+V 粘贴 · Esc 取消`
-                      : '双击打开 · 拖拽移动 · 右键更多操作 · F2 重命名'}
+                      ? `${clipboard.mode === 'cut' ? '已剪切' : '已复制'} ${clipboard.docIds.length + clipboard.subPaths.length} 项，Ctrl+V 粘贴，Esc 取消`
+                      : '双击打开，拖拽移动，右键更多操作，F2 重命名'}
                   </span>
                 </div>
               </>
@@ -2512,7 +2512,7 @@ export function LibraryView({
                       {activeNote.sketchDataUrl ? '编辑画板' : '画板'}
                     </button>
                     <span className="hidden lg:inline">
-                      {activeNote.content.trim().length} 字 · {formatShortTime(activeNote.updatedAt)}
+                      {activeNote.content.trim().length} 字，更新于 {formatShortTime(activeNote.updatedAt)}
                     </span>
                   </div>
                 </div>
@@ -2909,7 +2909,7 @@ export function LibraryView({
               <div className="flex items-center gap-2">
                 <Languages className="h-4 w-4 text-sky-400" />
                 <h3 className="text-sm font-semibold text-zinc-100">
-                  {activeFolder.name} · 课程翻译术语表
+                  {activeFolder.name} 翻译术语表
                 </h3>
               </div>
               <button

@@ -210,7 +210,7 @@ export async function translateText(
   )
   const cached = translationCache.get(cacheKey)
   if (cached) {
-    return { ...cached, usedProvider: `${cached.usedProvider} · 缓存` }
+    return { ...cached, usedProvider: `${cached.usedProvider}（缓存）` }
   }
 
   let translatedText = ''
@@ -236,7 +236,7 @@ export async function translateText(
     }
   }
 
-  const discLabel = discipline !== 'general' ? ` · ${getDisciplineMeta(discipline).label}` : ''
+  const discLabel = discipline !== 'general' ? ` / ${getDisciplineMeta(discipline).label}` : ''
   const result: TranslationResult = {
     translatedText,
     usedProvider: `${usedProvider}${discLabel}`,
