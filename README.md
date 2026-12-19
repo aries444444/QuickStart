@@ -2,14 +2,14 @@
 
 # QuickStart
 
-**把一整门课的阅读、翻译、批注、笔记和问答，收进同一个本地窗口。**
+**对自学者友好的本地桌面学习工作台。把一整门课的阅读、翻译、批注、笔记和问答，收进同一个窗口。**
 
 <p>
   <a href="https://github.com/aries444444/QuickStart/releases/latest">
     <img src="https://img.shields.io/github/v/release/aries444444/QuickStart?style=flat-square&color=18181b&label=Release" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-18181b?style=flat-square" alt="Platform" />
-  <img src="https://img.shields.io/badge/Local--First-Zero%20Python%20%7C%20Zero%20Ollama-18181b?style=flat-square" alt="Local First" />
+  <img src="https://img.shields.io/badge/Self--Study%20Friendly-Free%20%26%20Local--First-18181b?style=flat-square" alt="Self-Study Friendly" />
 </p>
 
 <p>
@@ -32,7 +32,7 @@
 
 ## 为什么做 QuickStart
 
-平时啃外文教材、课件和论文，桌面上往往同时摊着 PDF 阅读器、翻译软件、笔记软件和聊天网页，思路总在切窗口的过程中断掉。QuickStart 想解决的正是这件事：打开一个软件，从导入整门课的文件夹开始，到读完、译懂、记好、复习，全程不离手。
+平时啃外文教材、课件和论文，桌面上往往同时摊着 PDF 阅读器、翻译软件、笔记软件和聊天网页，思路总在切窗口的过程中断掉；不少好用的学习工具要么按月收费，要么需要折腾复杂的本地环境。QuickStart 希望做到真正对自学者友好：预算有限的新手不花钱、不配环境就能跑通完整自学流程，有更高要求的重度用户也能按需解锁教材扩展包、开放连接器和自定义工作流。
 
 | 以前自学 | 用 QuickStart |
 | :--- | :--- |
@@ -67,11 +67,11 @@
 
 ---
 
-### 懂你整门课的侧边学习助手，装好即用
+### 懂你整门课的侧边学习助手，还能按学科装教材包
 
-按 `Alt + A` 打开侧边学习助手，填入你自己的模型 API Key 就能直连主流大模型。提问时它不仅看当前页，还能主动检索整门课的资料、按页翻阅原文、读取你写过的笔记，回答中的 `[文档名 P页码]` 点一下就能跳回原页。
+按 `Alt + A` 打开侧边学习助手，填入你自己的模型 API Key 就能直连主流大模型。提问时它不仅看当前页，还能主动检索整门课的资料、按页翻阅原文、读取你写过的笔记，回答中的 `[文档名 P页码]` 点一下就能跳回原页。桌面端直接内置纯 CPU 运行的轻量语义检索，不需要独立显卡，也不用另装 Python 或 Ollama。
 
-桌面端直接内置了纯 CPU 运行的轻量语义检索模块，不需要独立显卡，也不用另装 Python 或 Ollama。导入 PDF 后在后台建好索引，配合关键词混合召回，长期记忆也会随学习过程动态更新。聊长了可以用 `/compact` 压缩上下文，需要接外部能力还内置了标准 MCP 客户端（支持 `stdio` 和 `Streamable HTTP`）。
+如果要往更深的方向学，可以在「设置」里按需展开两类进阶扩展：一类是按独立理论划分的**教材扩展包（Skill）**，目前仓库已提供从微积分、线性代数、微分方程、概率统计一路到实分析、复分析、抽象代数、拓扑、测度论、泛函分析与凸优化的 12 套数学理论包和算法操作系统包，支持从 GitHub 一键获取，也支持导入你自己的 `.zip`、单个 `SKILL.md` 或本地文件夹；另一类是零风控的**开放连接器**，覆盖本机公式验算、arXiv 论文检索、Wikipedia 查证、本地 Obsidian 笔记库读写、本机 Anki 制卡以及标准 MCP 服务（`stdio` 和 `Streamable HTTP`）。
 
 ---
 
@@ -85,11 +85,11 @@
 
 ---
 
-## 本地优先，开箱省心
+## 对自学者友好，新手零门槛，进阶有上限
 
-| 绝不破坏原文件 | 零外部环境依赖 | 多格式直接打开 |
+| 不花钱也能跑通主流程 | 不挑设备、零环境折腾 | 绝不破坏你的原文件 |
 | :--- | :--- | :--- |
-| 导入资料全部保存为独立副本，批注、笔记、对话和记忆存在本地用户数据目录，覆盖升级不会丢失历史数据。 | 语义检索、公式编辑、PDF 渲染和桌面朗读全部随安装包内置，不需要独立显卡、Python 或 Ollama。 | 支持 PDF、PPT/PPTX、Word、Excel/CSV、PNG/JPG/WEBP/BMP、Markdown、TXT、HTML、JSON、TeX 和 EPUB。 |
+| 开源免费，阅读、划词翻译与朗读、原位批注、公式笔记和热力图全部开箱可用，按需再接自己的 API Key 或扩展包。 | 语义检索、公式验算、PDF 渲染和桌面朗读全部随安装包内置，不需要独立显卡、Python 或 Ollama。 | 导入资料全部保存为独立副本，批注、笔记、对话和记忆存在本地用户数据目录，覆盖升级不会丢失历史数据。 |
 
 ---
 
@@ -152,7 +152,8 @@ npm run desktop:release:mac   # 构建 macOS dmg 与 zip（需在 macOS 下运�
 | `/compact [重点]` | 压缩当前上下文为摘要，并将关键结论写入长期记忆 |
 | `/search <关键词>` | 本地混合检索当前课程资料，返回可跳页结果 |
 | `/memory [内容]` | 查看或直接记录当前课程长期记忆 |
-| `/context` | 查看当前模型、上下文占用、课程索引、学科参考与 MCP 状态 |
+| `/context` | 查看当前模型、上下文占用、课程索引、教材扩展包、连接器与 MCP 状态 |
+| `/skills` | 查看本课已启用的教材扩展包与已开启连接器 |
 | `/mcp` `/export` `/clear` `/help` | 管理 MCP 服务、导出 Markdown、清空对话或查看帮助 |
 
 </details>
