@@ -59,7 +59,7 @@
 
 每门课独立建库，支持直接导入本地多级目录。界面延续 Windows 文件资源管理器的操作直觉：左侧可展开目录树，顶部有前进后退与面包屑导航，支持新建空白 `.md` 或 `.txt` 文档、拖拽移动、剪切复制粘贴、右键菜单和删除二次确认。
 
-新建或导入课程时可以顺手选定学科（数学、物理、计算机、经济金融、生物医学或人文社科），既用于专业术语翻译，也会为该课程的侧边助手按需挂接基础学科参考文档。
+新建或导入课程时可以顺手选定学科，支持数学、物理、计算机、经济金融、生物医学和人文社科，既用于专业术语翻译，也会为该课程的侧边助手按需挂接基础学科参考文档。
 
 <p align="center">
   <img src="docs/assets/preview-library.png" alt="QuickStart 课程目录管理" width="100%" />
@@ -71,7 +71,7 @@
 
 按 `Alt + A` 打开侧边学习助手，填入你自己的模型 API Key 就能直连主流大模型。提问时它不仅看当前页，还能主动检索整门课的资料、按页翻阅原文、读取你写过的笔记，回答中的 `[文档名 P页码]` 点一下就能跳回原页。桌面端直接内置纯 CPU 运行的轻量语义检索，不需要独立显卡，也不用另装 Python 或 Ollama。
 
-如果要往更深的方向学，可以在「设置」里按需展开两类进阶扩展：一类是按独立理论划分的**教材扩展包（Skill）**，目前仓库已提供从微积分、线性代数、微分方程、概率统计一路到实分析、复分析、抽象代数、拓扑、测度论、泛函分析与凸优化的 12 套数学理论包和算法操作系统包，支持从 GitHub 一键获取，也支持导入你自己的 `.zip`、单个 `SKILL.md` 或本地文件夹；另一类是零风控的**开放连接器**，覆盖本机公式验算、arXiv 论文检索、Wikipedia 查证、本地 Obsidian 笔记库读写、本机 Anki 制卡以及标准 MCP 服务（`stdio` 和 `Streamable HTTP`）。
+如果要往更深的方向学，可以在「设置」里按需展开两类进阶扩展：一类是按独立理论划分的**教材扩展包**，目前仓库已提供从微积分、线性代数、微分方程、概率统计一路到实分析、复分析、抽象代数、拓扑、测度论、泛函分析与凸优化的 12 套数学理论包和算法操作系统包，支持从 GitHub 一键获取，也支持导入你自己的 `.zip`、单个 `SKILL.md` 或本地文件夹；另一类是零风控的**开放连接器**，覆盖本机公式验算、arXiv 论文检索、Wikipedia 查证、本地 Obsidian 笔记库读写、本机 Anki 制卡，以及支持 `stdio` 和 `Streamable HTTP` 的标准 MCP 服务。
 
 ---
 
@@ -101,10 +101,10 @@
 
 | 平台 | 文件名 | 说明 |
 | :--- | :--- | :--- |
-| Windows (安装版) | `QuickStart-*-win-x64-setup.exe` | 标准安装程序，覆盖升级自动保留历史数据 |
-| Windows (便携版) | `QuickStart-*-win-x64.zip` | 免安装压缩包，解压后双击即可运行 |
-| macOS (Apple Silicon) | `QuickStart-*-mac-arm64.dmg` | 适用于 M 系列芯片 Mac |
-| macOS (Intel) | `QuickStart-*-mac-x64.dmg` | 适用于 Intel 芯片 Mac |
+| Windows 安装版 | `QuickStart-*-win-x64-setup.exe` | 标准安装程序，覆盖升级自动保留历史数据 |
+| Windows 便携版 | `QuickStart-*-win-x64.zip` | 免安装压缩包，解压后双击即可运行 |
+| macOS Apple Silicon | `QuickStart-*-mac-arm64.dmg` | 适用于 M 系列芯片 Mac |
+| macOS Intel | `QuickStart-*-mac-x64.dmg` | 适用于 Intel 芯片 Mac |
 
 ### 本地开发与自行打包
 
@@ -119,7 +119,7 @@ npm run dev
 
 ```bash
 npm run desktop:release:win   # 构建 Windows 安装包与 zip
-npm run desktop:release:mac   # 构建 macOS dmg 与 zip（需在 macOS 下运行）
+npm run desktop:release:mac   # 在 macOS 下构建 dmg 与 zip
 ```
 
 ---
@@ -137,7 +137,7 @@ npm run desktop:release:mac   # 构建 macOS dmg 与 zip（需在 macOS 下运�
 | 阅读文档时呼出随手记和画板 | `Alt + N` |
 | 打开可视化 LaTeX 公式盒 | `Ctrl + M` |
 | 搜索并插入 LaTeX 符号 | `/ + 关键词` |
-| 短码快速输入符号（如 `;a` `;inf` `;->`） | `;短码 + 空格` |
+| 短码快速输入符号，如 `;a` `;inf` `;->` | `;短码 + 空格` |
 | 目录内重命名、删除、剪切复制粘贴 | `F2` / `Del` / `Ctrl + X/C/V` |
 | 目录前进后退、新建文件夹 | `Alt + ←/→` / `Ctrl + Shift + N` |
 | 关闭对应文档标签页 | 鼠标中键点击标签 |
@@ -148,7 +148,7 @@ npm run desktop:release:mac   # 构建 macOS dmg 与 zip（需在 macOS 下运�
 
 | 指令 | 作用 |
 | :--- | :--- |
-| `/start [问题]` | 开启新对话（别名 `/new`） |
+| `/start [问题]` 或 `/new` | 开启新对话 |
 | `/compact [重点]` | 压缩当前上下文为摘要，并将关键结论写入长期记忆 |
 | `/search <关键词>` | 本地混合检索当前课程资料，返回可跳页结果 |
 | `/memory [内容]` | 查看或直接记录当前课程长期记忆 |
