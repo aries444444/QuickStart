@@ -1,6 +1,6 @@
 import type { AppSettings } from '../types'
 import type { OpenAiToolDefinition, ToolExecutionResult } from '../lib/agentTools'
-import { llmFetch, normalizeLlmBaseUrl } from '../lib/llmFetch'
+import { llmFetch, normalizeLlmBaseUrl, safeJsonStringify } from '../lib/llmFetch'
 
 export type AgentMode = 'socratic' | 'explain' | 'coach' | 'sprint'
 
@@ -233,7 +233,7 @@ export async function streamAgentWithTools(options: {
     let res = await llmFetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify(buildBody(!omitTemperature)),
+      body: safeJsonStringify(buildBody(!omitTemperature)),
       signal,
     })
 
@@ -245,7 +245,7 @@ export async function streamAgentWithTools(options: {
         res = await llmFetch(endpoint, {
           method: 'POST',
           headers,
-          body: JSON.stringify(buildBody(false)),
+          body: safeJsonStringify(buildBody(false)),
           signal,
         })
       } else if (step === 0 && /tool|function|unsupported|not support/i.test(errTxt)) {
@@ -431,7 +431,7 @@ export async function streamByokCloudChat(
   let res = await llmFetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
+    body: safeJsonStringify({
       model: cfg.model.trim(),
       stream: true,
       temperature: 0.4,
@@ -445,7 +445,7 @@ export async function streamByokCloudChat(
       res = await llmFetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
+        body: safeJsonStringify({
           model: cfg.model.trim(),
           stream: true,
           messages: [{ role: 'system', content: systemContent }, ...history.slice(-12)],
@@ -533,7 +533,7 @@ export async function compressCourseMapWithAi(
   const res = await llmFetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
+    body: safeJsonStringify({
       model: cfg.model,
       stream: false,
       temperature: 0.2,
@@ -582,7 +582,7 @@ export async function compactConversationWithAi(
     method: 'POST',
     headers,
     signal,
-    body: JSON.stringify({
+    body: safeJsonStringify({
       model: cfg.model,
       stream: false,
       temperature: 0.2,
@@ -600,7 +600,7 @@ export async function compactConversationWithAi(
           role: 'user',
           content: [
             focus?.trim() ? `优先保留：${focus.trim()}` : '',
-            `对话记录：\n${JSON.stringify(transcript)}`,
+            `对话记录：\n${safeJsonStringify(transcript)}`,
           ].filter(Boolean).join('\n'),
         },
       ],

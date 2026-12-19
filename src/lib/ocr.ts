@@ -1,5 +1,5 @@
 import type { AppSettings, OcrLanguage } from '../types'
-import { llmFetch, normalizeLlmBaseUrl } from './llmFetch'
+import { llmFetch, normalizeLlmBaseUrl, safeJsonStringify } from './llmFetch'
 import { reconstructLineWithScripts, type BoxToken } from './scriptGeometry'
 
 export interface OcrProgress {
@@ -223,7 +223,7 @@ export async function runVisionApiOcr(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${settings.aiApiKey.trim()}`,
     },
-    body: JSON.stringify({
+    body: safeJsonStringify({
       model,
       temperature: 0.1,
       messages: [

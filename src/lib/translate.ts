@@ -1,6 +1,6 @@
 import { translateViaBackend } from '../api/client'
 import type { AppSettings, BackendHealth, CourseDiscipline, GlossaryEntry } from '../types'
-import { llmFetch, normalizeLlmBaseUrl } from './llmFetch'
+import { llmFetch, normalizeLlmBaseUrl, safeJsonStringify } from './llmFetch'
 import {
   getDisciplineMeta,
   matchGlossaryTerms,
@@ -158,7 +158,7 @@ async function translateViaOpenAICompatible(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${settings.aiApiKey.trim()}`,
       },
-      body: JSON.stringify({
+      body: safeJsonStringify({
         model,
         temperature: 0.15,
         messages: [

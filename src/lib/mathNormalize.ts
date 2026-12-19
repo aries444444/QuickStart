@@ -233,6 +233,12 @@ export function normalizePdfMathUnicode(text: string): string {
     out = out.replace(re, rep)
   }
 
+  // Strip any unpaired UTF-16 surrogates (e.g. from `.slice()` on PDF math-plane symbols)
+  out = out.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    '',
+  )
+
   // Convert Mathematical Alphanumeric Symbols (U+1D400–U+1D7FF) via NFKC per code point
   let hasMathPlane = false
   for (let i = 0; i < out.length; i++) {

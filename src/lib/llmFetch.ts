@@ -19,6 +19,45 @@ export function normalizeLlmBaseUrl(rawUrl: string): string {
     .replace(/\/models$/i, '')
 }
 
+/**
+ * Removes unpaired UTF-16 surrogates (often created when `.slice()` splits a PDF math-plane
+ * symbol U+1D400–U+1D7FF or emoji in half) and illegal C0 control characters so strict JSON
+ * parsers like DeepSeek's API gateway never fail with `unexpected end of hex escape`.
+ */
+export function sanitizeUtf16ForJson(text: string): string {
+  if (!text) return ''
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += text[i] + text[i + 1]
+          i += 1
+          continue
+        }
+      }
+      continue
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue
+    }
+    if (code < 0x20 && code !== 9 && code !== 10 && code !== 13) {
+      continue
+    }
+    out += text[i]
+  }
+  return out
+}
+
+/** JSON.stringify that guarantees valid UTF-8 / RFC 8259 output with zero lone surrogates */
+export function safeJsonStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, val) =>
+    typeof val === 'string' ? sanitizeUtf16ForJson(val) : val,
+  )
+}
+
 function isLocalAppOrigin(): boolean {
   if (typeof window === 'undefined') return false
   const host = window.location.hostname
