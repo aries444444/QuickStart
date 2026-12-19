@@ -35,6 +35,7 @@
       "output": "release",
       "buildResources": "build"
     },
+    "afterPack": "build/afterPack.cjs",
     "files": [
       "dist/**/*",
       "!dist/pdfs/**/*",
@@ -62,9 +63,6 @@
     "win": {
       "icon": "build/icon.png",
       "signAndEditExecutable": false,
-      "files": [
-        "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**/*"
-      ],
       "artifactName": "QuickStart-${version}-win-${arch}.${ext}",
       "target": [
         {
@@ -93,9 +91,6 @@
       "icon": "build/icon.png",
       "category": "public.app-category.education",
       "identity": null,
-      "files": [
-        "!node_modules/onnxruntime-node/bin/napi-v6/win32/**/*"
-      ],
       "artifactName": "QuickStart-${version}-mac-${arch}.${ext}",
       "target": [
         {
