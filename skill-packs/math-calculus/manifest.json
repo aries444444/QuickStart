@@ -1,0 +1,19 @@
+{
+  "id": "math-calculus",
+  "name": "微积分（单变量与多变量）",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从极限与微积分基本定理到级数、多元微分和曲面积分，配有误差估计、计算例和反例。",
+  "sources": [
+    {
+      "title": "Calculus, Volumes 1–3",
+      "author": "OpenStax",
+      "url": "https://openstax.org/subjects/math"
+    },
+    {
+      "title": "Calculus",
+      "author": "Gilbert Strang",
+      "url": "https://ocw.mit.edu/courses/res-18-001-calculus-online-textbook-spring-2005/"
+    }
+  ]
+}

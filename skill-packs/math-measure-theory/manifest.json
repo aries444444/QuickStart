@@ -1,0 +1,19 @@
+{
+  "id": "math-measure-theory",
+  "name": "测度论与勒贝格积分",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从外测度构造勒贝格积分，比较收敛方式，讨论换序、测度分解与函数空间的对偶。",
+  "sources": [
+    {
+      "title": "Measure, Integration & Real Analysis (MIRA, open access)",
+      "author": "Sheldon Axler",
+      "url": "https://measure.axler.net/"
+    },
+    {
+      "title": "An Introduction to Measure Theory",
+      "author": "Terence Tao",
+      "url": "https://terrytao.wordpress.com/books/an-introduction-to-measure-theory/"
+    }
+  ]
+}

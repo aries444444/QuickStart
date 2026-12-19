@@ -1,0 +1,19 @@
+{
+  "id": "math-real-analysis",
+  "name": "实分析（数学分析进阶）",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从上确界原理到函数列的一致收敛，讨论紧性、微分与黎曼积分的适用条件。",
+  "sources": [
+    {
+      "title": "Basic Analysis I & II",
+      "author": "Jiří Lebl",
+      "url": "https://www.jirka.org/ra/"
+    },
+    {
+      "title": "Introduction to Real Analysis",
+      "author": "William F. Trench",
+      "url": "https://digitalcommons.trinity.edu/mono/7/"
+    }
+  ]
+}

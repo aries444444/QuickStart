@@ -1,0 +1,19 @@
+{
+  "id": "math-convex-optimization",
+  "name": "凸优化与数值分析基础",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从凸性判别和问题改写到对偶、最优性条件与迭代方法，再用条件数和误差界检验计算结果。",
+  "sources": [
+    {
+      "title": "Convex Optimization",
+      "author": "Stephen Boyd & Lieven Vandenberghe",
+      "url": "https://web.stanford.edu/~boyd/cvxbook/"
+    },
+    {
+      "title": "MIT OCW 18.330 / 18.335 Numerical Methods",
+      "author": "Steven G. Johnson",
+      "url": "https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/"
+    }
+  ]
+}

@@ -1,5 +1,26 @@
 [
   {
+    "id": "math-calculus",
+    "name": "微积分（单变量与多变量）",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从极限与微积分基本定理到级数、多元微分和曲面积分，配有误差估计、计算例和反例。",
+    "sources": [
+      {
+        "title": "Calculus, Volumes 1–3",
+        "author": "OpenStax",
+        "url": "https://openstax.org/subjects/math"
+      },
+      {
+        "title": "Calculus",
+        "author": "Gilbert Strang",
+        "url": "https://ocw.mit.edu/courses/res-18-001-calculus-online-textbook-spring-2005/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-calculus.zip",
+    "sizeKb": 9.7
+  },
+  {
     "id": "math-linear-algebra",
     "name": "线性代数核心教材精炼",
     "version": "1.0.0",
@@ -18,7 +39,217 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-linear-algebra.zip",
-    "sizeKb": 9.27
+    "sizeKb": 9.37
+  },
+  {
+    "id": "math-ode-pde",
+    "name": "常微分方程与偏微分方程",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从初值问题和线性方程组到稳定性与经典偏微分方程，配有推导、边界条件和反例。",
+    "sources": [
+      {
+        "title": "Notes on Diffy Qs: Differential Equations for Engineers",
+        "author": "Jiří Lebl",
+        "url": "https://www.jirka.org/diffyqs/"
+      },
+      {
+        "title": "MIT OCW 18.03SC Differential Equations, Fall 2011",
+        "author": "Arthur Mattuck, Haynes Miller",
+        "url": "https://ocw.mit.edu/courses/18-03sc-differential-equations-fall-2011/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-ode-pde.zip",
+    "sizeKb": 9.67
+  },
+  {
+    "id": "math-discrete-combinatorics",
+    "name": "离散数学、数论与图论",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "用归纳、不变量和计数研究整数、图与偏序，配有构造、证明思路和反例。",
+    "sources": [
+      {
+        "title": "Mathematics for Computer Science (MIT 6.042J)",
+        "author": "Eric Lehman, F. Thomson Leighton, Albert R. Meyer",
+        "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/"
+      },
+      {
+        "title": "Discrete Mathematics: An Open Introduction",
+        "author": "Oscar Levin",
+        "url": "https://discrete.openmathbooks.org/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-discrete-combinatorics.zip",
+    "sizeKb": 9.09
+  },
+  {
+    "id": "math-probability-statistics",
+    "name": "概率论与数理统计",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从条件概率和随机变量到极限定理、参数估计与假设检验，配有推导、计算例和反例。",
+    "sources": [
+      {
+        "title": "Introduction to Probability",
+        "author": "Charles M. Grinstead, J. Laurie Snell",
+        "url": "https://math.dartmouth.edu/~prob/prob/prob.pdf"
+      },
+      {
+        "title": "MIT OCW 18.600 / 18.650 Probability and Statistics",
+        "author": "MIT OpenCourseWare",
+        "url": "https://ocw.mit.edu/courses/18-650-statistics-for-applications-fall-2016/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-probability-statistics.zip",
+    "sizeKb": 10.85
+  },
+  {
+    "id": "math-real-analysis",
+    "name": "实分析（数学分析进阶）",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从上确界原理到函数列的一致收敛，讨论紧性、微分与黎曼积分的适用条件。",
+    "sources": [
+      {
+        "title": "Basic Analysis I & II",
+        "author": "Jiří Lebl",
+        "url": "https://www.jirka.org/ra/"
+      },
+      {
+        "title": "Introduction to Real Analysis",
+        "author": "William F. Trench",
+        "url": "https://digitalcommons.trinity.edu/mono/7/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-real-analysis.zip",
+    "sizeKb": 10.75
+  },
+  {
+    "id": "math-complex-analysis",
+    "name": "复分析",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从复可微与柯西积分公式推导局部展开，用留数计算积分，用共形映射比较区域。",
+    "sources": [
+      {
+        "title": "A First Course in Complex Analysis",
+        "author": "Matthias Beck, Gerald Marchesi, Dennis Pixton & Lucas Sabalka",
+        "url": "https://matthbeck.github.io/complex.html"
+      },
+      {
+        "title": "MIT OCW 18.04 Complex Variables with Applications, Spring 2018",
+        "author": "Jeremy Orloff",
+        "url": "https://ocw.mit.edu/courses/18-04-complex-variables-with-applications-spring-2018/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-complex-analysis.zip",
+    "sizeKb": 10.78
+  },
+  {
+    "id": "math-abstract-algebra",
+    "name": "抽象代数（群、环、域与伽罗瓦理论）",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从陪集与群作用到环的分解和域扩张，用伽罗瓦群判断方程能否用根式求解。",
+    "sources": [
+      {
+        "title": "Abstract Algebra: Theory and Applications",
+        "author": "Thomas W. Judson",
+        "url": "http://abstract.ups.edu/"
+      },
+      {
+        "title": "MIT OCW 18.701 / 18.702 Algebra",
+        "author": "Michael Artin",
+        "url": "https://ocw.mit.edu/courses/18-702-algebra-ii-spring-2011/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-abstract-algebra.zip",
+    "sizeKb": 11.81
+  },
+  {
+    "id": "math-topology",
+    "name": "点集拓扑与代数拓扑基础",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从开集与商空间到基本群和覆盖空间，配有分离公理、紧致性与连通性的判别和反例。",
+    "sources": [
+      {
+        "title": "Algebraic Topology",
+        "author": "Allen Hatcher",
+        "url": "https://pi.math.cornell.edu/~hatcher/AT/ATpage.html"
+      },
+      {
+        "title": "MIT OCW 18.901 Introduction to Topology, Fall 2004",
+        "author": "James Munkres",
+        "url": "https://ocw.mit.edu/courses/18-901-introduction-to-topology-fall-2004/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-topology.zip",
+    "sizeKb": 12.21
+  },
+  {
+    "id": "math-measure-theory",
+    "name": "测度论与勒贝格积分",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从外测度构造勒贝格积分，比较收敛方式，讨论换序、测度分解与函数空间的对偶。",
+    "sources": [
+      {
+        "title": "Measure, Integration & Real Analysis (MIRA, open access)",
+        "author": "Sheldon Axler",
+        "url": "https://measure.axler.net/"
+      },
+      {
+        "title": "An Introduction to Measure Theory",
+        "author": "Terence Tao",
+        "url": "https://terrytao.wordpress.com/books/an-introduction-to-measure-theory/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-measure-theory.zip",
+    "sizeKb": 10.9
+  },
+  {
+    "id": "math-functional-analysis",
+    "name": "泛函分析",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从赋范空间与正交投影到弱收敛和紧算子的谱，配有算子计算与无限维反例。",
+    "sources": [
+      {
+        "title": "MIT OCW 18.102 Introduction to Functional Analysis, Spring 2021",
+        "author": "Casey Rodriguez",
+        "url": "https://ocw.mit.edu/courses/18-102-introduction-to-functional-analysis-spring-2021/"
+      },
+      {
+        "title": "Measure, Integration & Real Analysis (Ch. 6-10)",
+        "author": "Sheldon Axler",
+        "url": "https://measure.axler.net/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-functional-analysis.zip",
+    "sizeKb": 9.44
+  },
+  {
+    "id": "math-convex-optimization",
+    "name": "凸优化与数值分析基础",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从凸性判别和问题改写到对偶、最优性条件与迭代方法，再用条件数和误差界检验计算结果。",
+    "sources": [
+      {
+        "title": "Convex Optimization",
+        "author": "Stephen Boyd & Lieven Vandenberghe",
+        "url": "https://web.stanford.edu/~boyd/cvxbook/"
+      },
+      {
+        "title": "MIT OCW 18.330 / 18.335 Numerical Methods",
+        "author": "Steven G. Johnson",
+        "url": "https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-convex-optimization.zip",
+    "sizeKb": 9.97
   },
   {
     "id": "cs-algorithms-os",
@@ -39,6 +270,6 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-algorithms-os.zip",
-    "sizeKb": 8.87
+    "sizeKb": 8.96
   }
 ]

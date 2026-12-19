@@ -1,0 +1,19 @@
+{
+  "id": "math-abstract-algebra",
+  "name": "抽象代数（群、环、域与伽罗瓦理论）",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从陪集与群作用到环的分解和域扩张，用伽罗瓦群判断方程能否用根式求解。",
+  "sources": [
+    {
+      "title": "Abstract Algebra: Theory and Applications",
+      "author": "Thomas W. Judson",
+      "url": "http://abstract.ups.edu/"
+    },
+    {
+      "title": "MIT OCW 18.701 / 18.702 Algebra",
+      "author": "Michael Artin",
+      "url": "https://ocw.mit.edu/courses/18-702-algebra-ii-spring-2011/"
+    }
+  ]
+}

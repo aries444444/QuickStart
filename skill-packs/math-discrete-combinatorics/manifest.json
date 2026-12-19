@@ -1,0 +1,19 @@
+{
+  "id": "math-discrete-combinatorics",
+  "name": "离散数学、数论与图论",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "用归纳、不变量和计数研究整数、图与偏序，配有构造、证明思路和反例。",
+  "sources": [
+    {
+      "title": "Mathematics for Computer Science (MIT 6.042J)",
+      "author": "Eric Lehman, F. Thomson Leighton, Albert R. Meyer",
+      "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/"
+    },
+    {
+      "title": "Discrete Mathematics: An Open Introduction",
+      "author": "Oscar Levin",
+      "url": "https://discrete.openmathbooks.org/"
+    }
+  ]
+}

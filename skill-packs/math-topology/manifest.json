@@ -1,0 +1,19 @@
+{
+  "id": "math-topology",
+  "name": "点集拓扑与代数拓扑基础",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从开集与商空间到基本群和覆盖空间，配有分离公理、紧致性与连通性的判别和反例。",
+  "sources": [
+    {
+      "title": "Algebraic Topology",
+      "author": "Allen Hatcher",
+      "url": "https://pi.math.cornell.edu/~hatcher/AT/ATpage.html"
+    },
+    {
+      "title": "MIT OCW 18.901 Introduction to Topology, Fall 2004",
+      "author": "James Munkres",
+      "url": "https://ocw.mit.edu/courses/18-901-introduction-to-topology-fall-2004/"
+    }
+  ]
+}

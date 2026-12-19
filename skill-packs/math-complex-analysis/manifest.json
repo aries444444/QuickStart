@@ -1,0 +1,19 @@
+{
+  "id": "math-complex-analysis",
+  "name": "复分析",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从复可微与柯西积分公式推导局部展开，用留数计算积分，用共形映射比较区域。",
+  "sources": [
+    {
+      "title": "A First Course in Complex Analysis",
+      "author": "Matthias Beck, Gerald Marchesi, Dennis Pixton & Lucas Sabalka",
+      "url": "https://matthbeck.github.io/complex.html"
+    },
+    {
+      "title": "MIT OCW 18.04 Complex Variables with Applications, Spring 2018",
+      "author": "Jeremy Orloff",
+      "url": "https://ocw.mit.edu/courses/18-04-complex-variables-with-applications-spring-2018/"
+    }
+  ]
+}

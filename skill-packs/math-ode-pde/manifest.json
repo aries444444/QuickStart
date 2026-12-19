@@ -1,0 +1,19 @@
+{
+  "id": "math-ode-pde",
+  "name": "常微分方程与偏微分方程",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从初值问题和线性方程组到稳定性与经典偏微分方程，配有推导、边界条件和反例。",
+  "sources": [
+    {
+      "title": "Notes on Diffy Qs: Differential Equations for Engineers",
+      "author": "Jiří Lebl",
+      "url": "https://www.jirka.org/diffyqs/"
+    },
+    {
+      "title": "MIT OCW 18.03SC Differential Equations, Fall 2011",
+      "author": "Arthur Mattuck, Haynes Miller",
+      "url": "https://ocw.mit.edu/courses/18-03sc-differential-equations-fall-2011/"
+    }
+  ]
+}

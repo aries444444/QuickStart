@@ -1,0 +1,19 @@
+{
+  "id": "math-functional-analysis",
+  "name": "泛函分析",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从赋范空间与正交投影到弱收敛和紧算子的谱，配有算子计算与无限维反例。",
+  "sources": [
+    {
+      "title": "MIT OCW 18.102 Introduction to Functional Analysis, Spring 2021",
+      "author": "Casey Rodriguez",
+      "url": "https://ocw.mit.edu/courses/18-102-introduction-to-functional-analysis-spring-2021/"
+    },
+    {
+      "title": "Measure, Integration & Real Analysis (Ch. 6-10)",
+      "author": "Sheldon Axler",
+      "url": "https://measure.axler.net/"
+    }
+  ]
+}
