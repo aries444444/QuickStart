@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Archive,
@@ -18,12 +18,14 @@ import {
   Highlighter,
   Loader2,
   MessageSquarePlus,
+  Mic,
   NotebookPen,
   Pencil,
   Pin,
   PinOff,
   RefreshCw,
   Search,
+  Sigma,
   Square,
   Trash2,
   Upload,
@@ -116,7 +118,24 @@ import {
 import { AiModelConfigFields } from './AiModelConfigFields'
 import { hasMathExpression, renderMarkdownWithMath } from '../lib/markdownMath'
 import { normalizeTextForAgentUnderstanding } from '../lib/mathNormalize'
+import {
+  detectVoiceProviderId,
+  getVoiceProviderPreset,
+  loadVoiceInputConfig,
+  resolveEffectiveVoiceConfig,
+  saveVoiceInputConfig,
+  startMicRecording,
+  transcribeVoiceBlob,
+  VOICE_CUSTOM_PROVIDER_ID,
+  VOICE_PROVIDER_PRESETS,
+  type ActiveVoiceRecording,
+  type VoiceInputConfig,
+} from '../lib/voiceInput'
 import { getDocumentReadingState } from '../lib/storage'
+
+const MathFormulaModal = lazy(() =>
+  import('./MathFormulaModal').then((m) => ({ default: m.MathFormulaModal })),
+)
 import type {
   AppSettings,
   CourseFolder,
@@ -230,9 +249,21 @@ export function StudentAgentDock({
   const [testingAnki, setTestingAnki] = useState(false)
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState(false)
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false)
+  const [voiceOpen, setVoiceOpen] = useState(false)
+  const [voiceCfg, setVoiceCfg] = useState<VoiceInputConfig>(() => loadVoiceInputConfig())
+  const [forceCustomVoiceProvider, setForceCustomVoiceProvider] = useState(
+    () => detectVoiceProviderId(loadVoiceInputConfig().baseUrl) === VOICE_CUSTOM_PROVIDER_ID,
+  )
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'transcribing'>('idle')
+  const [recordingSec, setRecordingSec] = useState(0)
 
   const skillFileInputRef = useRef<HTMLInputElement | null>(null)
   const skillFolderInputRef = useRef<HTMLInputElement | null>(null)
+  const voiceRecorderRef = useRef<ActiveVoiceRecording | null>(null)
+  const voiceTimerRef = useRef<number | null>(null)
+  const voiceAbortRef = useRef<AbortController | null>(null)
+  const cursorSelectionRef = useRef<{ start: number; end: number } | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
@@ -356,10 +387,13 @@ export function StudentAgentDock({
     }
   }, [distillMenu])
 
-  // Abort active SSE stream on unmount
+  // Abort active SSE stream and mic recording on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort()
+      voiceAbortRef.current?.abort()
+      voiceRecorderRef.current?.cancel()
+      if (voiceTimerRef.current !== null) window.clearInterval(voiceTimerRef.current)
     }
   }, [])
 
@@ -474,6 +508,125 @@ export function StudentAgentDock({
   }, [input, slashDismissed, streaming])
 
   if (!open) return null
+
+  const captureComposerSelection = () => {
+    const el = inputRef.current
+    if (!el) return
+    cursorSelectionRef.current = {
+      start: el.selectionStart ?? input.length,
+      end: el.selectionEnd ?? input.length,
+    }
+  }
+
+  const insertIntoComposer = (snippet: string) => {
+    const clean = snippet
+    if (!clean) return
+    setInput((prev) => {
+      const sel = cursorSelectionRef.current
+      const start = sel ? Math.min(sel.start, prev.length) : prev.length
+      const end = sel ? Math.min(sel.end, prev.length) : prev.length
+      const next = prev.slice(0, start) + clean + prev.slice(end)
+      const caret = start + clean.length
+      cursorSelectionRef.current = { start: caret, end: caret }
+      requestAnimationFrame(() => {
+        const el = inputRef.current
+        if (el) {
+          el.focus()
+          el.setSelectionRange(caret, caret)
+        }
+      })
+      return next
+    })
+  }
+
+  const clearVoiceTimer = () => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current)
+      voiceTimerRef.current = null
+    }
+  }
+
+  const handleCancelVoice = () => {
+    clearVoiceTimer()
+    voiceAbortRef.current?.abort()
+    voiceAbortRef.current = null
+    voiceRecorderRef.current?.cancel()
+    voiceRecorderRef.current = null
+    setVoiceState('idle')
+    setRecordingSec(0)
+  }
+
+  const handleStopAndTranscribe = async () => {
+    const rec = voiceRecorderRef.current
+    if (!rec) return
+    voiceRecorderRef.current = null
+    clearVoiceTimer()
+    setVoiceState('transcribing')
+
+    const { cfg: effectiveCfg } = resolveEffectiveVoiceConfig(voiceCfg, byok)
+    const ctrl = new AbortController()
+    voiceAbortRef.current = ctrl
+    try {
+      const audioBlob = await rec.stop()
+      const text = await transcribeVoiceBlob({
+        audioBlob,
+        cfg: effectiveCfg,
+        courseName,
+        glossary: activeFolder?.glossary,
+        signal: ctrl.signal,
+      })
+      const needsSpace =
+        input.length > 0 && !/[\s，。！？；：、\n]$/.test(input) && /^[A-Za-z0-9]/.test(text)
+      insertIntoComposer(needsSpace ? ` ${text}` : text)
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        onNotify?.(err instanceof Error ? err.message : '语音识别失败', 'error')
+      }
+    } finally {
+      voiceAbortRef.current = null
+      setVoiceState('idle')
+      setRecordingSec(0)
+    }
+  }
+
+  const handleToggleVoiceInput = async () => {
+    if (voiceState === 'transcribing') return
+    if (voiceState === 'recording') {
+      await handleStopAndTranscribe()
+      return
+    }
+
+    const resolved = resolveEffectiveVoiceConfig(voiceCfg, byok)
+    if (!resolved.ready) {
+      setSubTab('settings')
+      setVoiceOpen(true)
+      onNotify?.('请先在「语音输入」填入 API Key', 'info')
+      return
+    }
+
+    captureComposerSelection()
+    try {
+      const rec = await startMicRecording()
+      voiceRecorderRef.current = rec
+      setRecordingSec(0)
+      setVoiceState('recording')
+      const startedAt = Date.now()
+      voiceTimerRef.current = window.setInterval(() => {
+        const sec = Math.floor((Date.now() - startedAt) / 1000)
+        setRecordingSec(sec)
+        if (sec >= 120) {
+          void handleStopAndTranscribe()
+        }
+      }, 400)
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : '无法启动录音', 'error')
+    }
+  }
+
+  const handleOpenFormulaModal = () => {
+    captureComposerSelection()
+    setFormulaModalOpen(true)
+  }
 
   const handleNewChat = () => {
     if (streaming) abortRef.current?.abort()
@@ -1742,6 +1895,11 @@ export function StudentAgentDock({
                       return
                     }
                   }
+                  if (e.altKey && e.key.toLowerCase() === 'm' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    handleOpenFormulaModal()
+                    return
+                  }
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault()
                     void handleSend()
@@ -1752,30 +1910,87 @@ export function StudentAgentDock({
               />
 
               <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
-                <span className="truncate font-mono text-[10.5px] text-zinc-500">
-                  {byok.model}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  {voiceState === 'recording' ? (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] text-rose-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span className="font-mono">
+                        录音中 {Math.floor(recordingSec / 60)}:{String(recordingSec % 60).padStart(2, '0')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCancelVoice}
+                        className="ml-1 text-[10.5px] text-zinc-400 hover:text-zinc-200"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : voiceState === 'transcribing' ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      识别中…
+                    </span>
+                  ) : (
+                    <span className="truncate font-mono text-[10.5px] text-zinc-500">
+                      {byok.model}
+                    </span>
+                  )}
+                </div>
 
-                {streaming ? (
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => abortRef.current?.abort()}
-                    className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center hover:opacity-85"
-                    title="停止"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleOpenFormulaModal}
+                    disabled={streaming}
+                    className="h-7 w-7 rounded-full text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100 flex items-center justify-center transition-colors disabled:opacity-30"
+                    title="插入公式 (Alt+M)"
+                    aria-label="插入公式"
                   >
-                    <Square className="h-2.5 w-2.5 fill-current" />
+                    <Sigma className="h-3.5 w-3.5" />
                   </button>
-                ) : (
+
                   <button
                     type="button"
-                    disabled={!input.trim()}
-                    onClick={() => void handleSend()}
-                    className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center disabled:opacity-25 hover:opacity-90"
-                    title="发送"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void handleToggleVoiceInput()}
+                    disabled={streaming || voiceState === 'transcribing'}
+                    className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors disabled:opacity-30 ${
+                      voiceState === 'recording'
+                        ? 'bg-rose-500/20 text-rose-400 ring-1 ring-rose-500/50 hover:bg-rose-500/30'
+                        : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100'
+                    }`}
+                    title={voiceState === 'recording' ? '完成录音并转文字' : '语音输入'}
+                    aria-label={voiceState === 'recording' ? '完成录音并转文字' : '语音输入'}
                   >
-                    <ArrowUp className="h-3.5 w-3.5" />
+                    {voiceState === 'recording' ? (
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5" />
+                    )}
                   </button>
-                )}
+
+                  {streaming ? (
+                    <button
+                      type="button"
+                      onClick={() => abortRef.current?.abort()}
+                      className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center hover:opacity-85"
+                      title="停止"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!input.trim() || voiceState !== 'idle'}
+                      onClick={() => void handleSend()}
+                      className="h-7 w-7 rounded-full bg-zinc-100 text-zinc-900 flex items-center justify-center disabled:opacity-25 hover:opacity-90"
+                      title="发送"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -2218,6 +2433,145 @@ export function StudentAgentDock({
               }}
             />
           </div>
+
+          {/* Collapsible Cloud Voice Input API Config */}
+          {(() => {
+            const effectiveVoice = resolveEffectiveVoiceConfig(voiceCfg, byok)
+            const detectedVoiceId = detectVoiceProviderId(voiceCfg.baseUrl)
+            const activeVoiceId =
+              forceCustomVoiceProvider || detectedVoiceId === VOICE_CUSTOM_PROVIDER_ID
+                ? VOICE_CUSTOM_PROVIDER_ID
+                : detectedVoiceId
+            const activeVoicePreset = getVoiceProviderPreset(activeVoiceId)
+            const updateVoice = (patch: Partial<VoiceInputConfig>) => {
+              const next = { ...voiceCfg, ...patch }
+              setVoiceCfg(next)
+              saveVoiceInputConfig(next)
+            }
+
+            return (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setVoiceOpen((v) => !v)}
+                  className="flex w-full items-center justify-between text-left"
+                >
+                  <span className="text-xs font-medium text-zinc-200">语音输入</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                    {effectiveVoice.ready
+                      ? effectiveVoice.inheritedFromChat
+                        ? '沿用对话 Key'
+                        : '已配置'
+                      : '未配置'}
+                    {voiceOpen ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                  </span>
+                </button>
+
+                {voiceOpen && (
+                  <div className="space-y-2 pt-1 text-[11px]">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[10.5px] text-zinc-400">服务商</label>
+                        <select
+                          value={activeVoiceId}
+                          onChange={(e) => {
+                            const nextId = e.target.value
+                            if (nextId === VOICE_CUSTOM_PROVIDER_ID) {
+                              setForceCustomVoiceProvider(true)
+                              return
+                            }
+                            const preset = getVoiceProviderPreset(nextId)
+                            if (!preset) return
+                            setForceCustomVoiceProvider(false)
+                            updateVoice({ baseUrl: preset.baseUrl, model: preset.model })
+                          }}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-zinc-600"
+                        >
+                          {VOICE_PROVIDER_PRESETS.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                            </option>
+                          ))}
+                          <option value={VOICE_CUSTOM_PROVIDER_ID}>自定义</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10.5px] text-zinc-400">语种</label>
+                        <select
+                          value={voiceCfg.language}
+                          onChange={(e) =>
+                            updateVoice({
+                              language: e.target.value as VoiceInputConfig['language'],
+                            })
+                          }
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-zinc-600"
+                        >
+                          <option value="auto">自动识别</option>
+                          <option value="zh">中文</option>
+                          <option value="en">English</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {activeVoiceId === VOICE_CUSTOM_PROVIDER_ID && (
+                      <div>
+                        <label className="mb-1 block text-[10.5px] text-zinc-400">Base URL</label>
+                        <input
+                          value={voiceCfg.baseUrl}
+                          onChange={(e) => updateVoice({ baseUrl: e.target.value })}
+                          placeholder="https://api.example.com/v1"
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="mb-1 block text-[10.5px] text-zinc-400">模型</label>
+                      <input
+                        value={voiceCfg.model}
+                        onChange={(e) => updateVoice({ model: e.target.value })}
+                        placeholder="FunAudioLLM/SenseVoiceSmall"
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[10.5px] text-zinc-400">API Key</label>
+                        {activeVoicePreset && (
+                          <a
+                            href={activeVoicePreset.keyUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-[10.5px] text-zinc-400 hover:text-zinc-200"
+                          >
+                            <span>获取 Key</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        value={voiceCfg.apiKey}
+                        onChange={(e) => updateVoice({ apiKey: e.target.value })}
+                        placeholder={
+                          effectiveVoice.inheritedFromChat
+                            ? '已自动沿用上方对话 API Key'
+                            : activeVoicePreset?.placeholder || 'sk-...'
+                        }
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-600"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           {/* Collapsible Discipline Skill Extension Packs */}
           {(() => {
@@ -2772,6 +3126,22 @@ export function StudentAgentDock({
             </div>
           )}
         </div>
+      )}
+
+      {formulaModalOpen && (
+        <Suspense fallback={null}>
+          <MathFormulaModal
+            open={formulaModalOpen}
+            onClose={() => setFormulaModalOpen(false)}
+            onConfirm={(latex, display) => {
+              const trimmed = latex.trim()
+              if (trimmed) {
+                insertIntoComposer(display ? `\n$$${trimmed}$$\n` : `$${trimmed}$`)
+              }
+              setFormulaModalOpen(false)
+            }}
+          />
+        </Suspense>
       )}
     </aside>
   )
