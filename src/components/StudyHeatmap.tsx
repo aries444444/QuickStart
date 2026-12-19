@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Flame, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronRight, Flame, X } from 'lucide-react'
 import {
   buildStudyHeatmap,
   formatChineseDay,
   type HeatmapDayCell,
   type HeatmapIntensity,
   type HeatmapPalette,
+  type MonthlyContributionSummary,
 } from '../lib/studyHeatmap'
 import type { CourseNote, DocumentAnnotation } from '../types'
 
@@ -67,6 +68,7 @@ export function StudyHeatmap({ annotationsMap, notes, onStartLearning }: StudyHe
   } | null>(null)
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null)
   const [filterLevel, setFilterLevel] = useState<HeatmapIntensity | null>(null)
+  const [showAllMonths, setShowAllMonths] = useState(false)
 
   // Live refresh whenever reading/lookup/annotation/note/chat telemetry updates
   useEffect(() => {
@@ -377,6 +379,52 @@ export function StudyHeatmap({ annotationsMap, notes, onStartLearning }: StudyHe
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Concise GitHub-style Monthly Contribution Activity */}
+      {data.monthlyActivity.length > 0 && (
+        <div className="mt-3 border-t border-zinc-800/70 pt-2.5 space-y-1.5">
+          {(showAllMonths ? data.monthlyActivity : data.monthlyActivity.slice(0, 1)).map(
+            (m: MonthlyContributionSummary) => {
+              const items: string[] = [`活跃 ${m.activeDays} 天`]
+              if (m.totalMinutes > 0) items.push(`阅读 ${m.totalMinutes} 分钟`)
+              if (m.annotations > 0) items.push(`批注 ${m.annotations}`)
+              if (m.notes > 0) items.push(`笔记 ${m.notes}`)
+              if (m.chats > 0) items.push(`提问 ${m.chats}`)
+              if (m.lookups > 0) items.push(`查译 ${m.lookups}`)
+              return (
+                <div
+                  key={m.monthKey}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="font-medium text-zinc-300 shrink-0">{m.label}</span>
+                    <span className="text-zinc-500 truncate">{items.join(' · ')}</span>
+                  </div>
+                  {m.monthKey === data.monthlyActivity[0].monthKey &&
+                    data.monthlyActivity.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllMonths((v) => !v)}
+                        className="inline-flex items-center gap-0.5 text-[10.5px] text-zinc-500 hover:text-zinc-300 transition-colors shrink-0"
+                      >
+                        {showAllMonths ? (
+                          <>
+                            收起 <ChevronDown className="h-3 w-3" />
+                          </>
+                        ) : (
+                          <>
+                            更早月份 ({data.monthlyActivity.length - 1}){' '}
+                            <ChevronRight className="h-3 w-3" />
+                          </>
+                        )}
+                      </button>
+                    )}
+                </div>
+              )
+            },
+          )}
         </div>
       )}
 

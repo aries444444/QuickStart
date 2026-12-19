@@ -29,9 +29,22 @@ export interface HeatmapMonthLabel {
   label: string
 }
 
+export interface MonthlyContributionSummary {
+  monthKey: string
+  label: string
+  activeDays: number
+  totalMinutes: number
+  annotations: number
+  notes: number
+  chats: number
+  lookups: number
+  totalActions: number
+}
+
 export interface StudyHeatmapData {
   weeks: HeatmapDayCell[][]
   monthLabels: HeatmapMonthLabel[]
+  monthlyActivity: MonthlyContributionSummary[]
   todayKey: string
   todayActive: boolean
   currentStreak: number
@@ -259,9 +272,66 @@ export function buildStudyHeatmap(params: {
   }
   longestStreak = Math.max(longestStreak, currentStreak)
 
+  // 7. Build concise GitHub-style monthly contribution summaries (newest month first)
+  const monthBuckets = new Map<
+    string,
+    {
+      label: string
+      activeDays: number
+      activeSeconds: number
+      annotations: number
+      notes: number
+      chats: number
+      lookups: number
+      totalActions: number
+    }
+  >()
+  for (const cell of rawCells) {
+    if (cell.isFuture || cell.score <= 0) continue
+    const y = cell.date.getFullYear()
+    const m = cell.date.getMonth() + 1
+    const monthKey = `${y}-${String(m).padStart(2, '0')}`
+    let mb = monthBuckets.get(monthKey)
+    if (!mb) {
+      mb = {
+        label: `${y}年${m}月`,
+        activeDays: 0,
+        activeSeconds: 0,
+        annotations: 0,
+        notes: 0,
+        chats: 0,
+        lookups: 0,
+        totalActions: 0,
+      }
+      monthBuckets.set(monthKey, mb)
+    }
+    mb.activeDays += 1
+    mb.activeSeconds += cell.activeSeconds
+    mb.annotations += cell.annotations
+    mb.notes += cell.notes
+    mb.chats += cell.chats
+    mb.lookups += cell.lookups
+    mb.totalActions += Math.max(1, cell.eventsCount)
+  }
+
+  const monthlyActivity: MonthlyContributionSummary[] = Array.from(monthBuckets.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([monthKey, mb]) => ({
+      monthKey,
+      label: mb.label,
+      activeDays: mb.activeDays,
+      totalMinutes: Math.round(mb.activeSeconds / 60),
+      annotations: mb.annotations,
+      notes: mb.notes,
+      chats: mb.chats,
+      lookups: mb.lookups,
+      totalActions: mb.totalActions,
+    }))
+
   return {
     weeks,
     monthLabels,
+    monthlyActivity,
     todayKey,
     todayActive,
     currentStreak,
