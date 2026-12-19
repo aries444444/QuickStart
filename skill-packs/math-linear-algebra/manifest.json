@@ -1,0 +1,19 @@
+{
+  "id": "math-linear-algebra",
+  "name": "线性代数核心教材精炼",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从基与线性映射到谱定理和奇异值分解，配有证明思路、计算例和反例。",
+  "sources": [
+    {
+      "title": "Linear Algebra Done Right (4th Ed., open access)",
+      "author": "Sheldon Axler",
+      "url": "https://linear.axler.net/"
+    },
+    {
+      "title": "MIT OCW 18.06 Linear Algebra, Spring 2010",
+      "author": "Gilbert Strang",
+      "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/"
+    }
+  ]
+}

@@ -19,4 +19,16 @@ contextBridge.exposeInMainWorld('quickstartDesktop', {
   mcpStatuses: () => ipcRenderer.invoke('quickstart:mcp-statuses'),
   ttsSynthesize: (payload) => ipcRenderer.invoke('quickstart:tts-synthesize', payload),
   setTheme: (theme) => ipcRenderer.invoke('quickstart:set-theme', theme),
+  fetchUrlText: (url) => ipcRenderer.invoke('quickstart:fetch-url-text', url),
+  fetchUrlBase64: (url) => ipcRenderer.invoke('quickstart:fetch-url-base64', url),
+  connectorArxivSearch: (payload) => ipcRenderer.invoke('quickstart:connector-arxiv-search', payload),
+  connectorWikiLookup: (payload) => ipcRenderer.invoke('quickstart:connector-wiki-lookup', payload),
+  connectorObsidianSelect: (currentDir) =>
+    ipcRenderer.invoke('quickstart:connector-obsidian-select', currentDir),
+  connectorObsidianSearch: (payload) =>
+    ipcRenderer.invoke('quickstart:connector-obsidian-search', payload),
+  connectorObsidianExport: (payload) =>
+    ipcRenderer.invoke('quickstart:connector-obsidian-export', payload),
+  connectorAnkiStatus: (endpoint) => ipcRenderer.invoke('quickstart:connector-anki-status', endpoint),
+  connectorAnkiAdd: (payload) => ipcRenderer.invoke('quickstart:connector-anki-add', payload),
 })

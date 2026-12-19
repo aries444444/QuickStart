@@ -9,6 +9,17 @@ import { promisify } from 'node:util'
 import { McpClientManager } from './mcpClient.mjs'
 import { LocalOnnxRagService } from './ragService.mjs'
 import { LocalTtsService } from './ttsService.mjs'
+import {
+  addAnkiCard,
+  checkAnkiStatus,
+  exportNoteToObsidianVault,
+  fetchUrlBase64,
+  fetchUrlText,
+  lookupWikipedia,
+  searchArxiv,
+  searchLocalObsidianVault,
+  selectLocalVaultDir,
+} from './connectorService.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -171,6 +182,79 @@ function registerIpcHandlers() {
       return { ok: true }
     } catch {
       return { ok: false }
+    }
+  })
+
+  ipcMain.handle('quickstart:fetch-url-text', async (_, url) => {
+    try {
+      return await fetchUrlText(url)
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:fetch-url-base64', async (_, url) => {
+    try {
+      return await fetchUrlBase64(url)
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:connector-arxiv-search', async (_, payload) => {
+    try {
+      return await searchArxiv(payload?.query, payload?.maxResults)
+    } catch (err) {
+      return { ok: false, items: [], error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:connector-wiki-lookup', async (_, payload) => {
+    try {
+      return await lookupWikipedia(payload?.query, payload?.lang)
+    } catch (err) {
+      return { ok: false, found: false, error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:connector-obsidian-select', async (_, currentDir) => {
+    try {
+      return await selectLocalVaultDir(dialog, mainWindow, currentDir)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('quickstart:connector-obsidian-search', async (_, payload) => {
+    try {
+      return await searchLocalObsidianVault(payload?.vaultDir, payload?.query, payload?.limit)
+    } catch (err) {
+      return { ok: false, items: [], error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:connector-obsidian-export', async (_, payload) => {
+    try {
+      return await exportNoteToObsidianVault(
+        payload?.vaultDir,
+        payload?.subFolder,
+        payload?.fileName,
+        payload?.content,
+      )
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    }
+  })
+
+  ipcMain.handle('quickstart:connector-anki-status', async (_, endpoint) => {
+    return checkAnkiStatus(endpoint)
+  })
+
+  ipcMain.handle('quickstart:connector-anki-add', async (_, payload) => {
+    try {
+      return await addAnkiCard(payload || {})
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
     }
   })
 

@@ -6,11 +6,21 @@
  * multi-step search -> read_page -> verify -> remember -> answer loops.
  */
 
+import {
+  exportMarkdownToObsidian,
+  loadConnectorsConfig,
+  pushCardToAnki,
+  runArxivSearch,
+  runWikipediaLookup,
+  searchObsidianNotes,
+} from './connectors'
 import { retrieveCourseContextHybrid } from './courseRag'
 import { retrieveDisciplineReferences } from './disciplinePacks'
 import { getDesktopBridge } from './export'
 import { upsertLearnerMemory, type MemoryCategory } from './learnerMemory'
+import { formatMathVerifyResult, verifyMathOperation, type MathVerifyInput } from './mathVerifier'
 import { extractNativeTextFromPage, loadPdfFromUrl } from './pdf'
+import { listInstalledSkillPacks, retrieveSkillPackContext } from './skillPacks'
 import type { CourseFolder, CourseNote, DocumentAnnotation, DocumentItem } from '../types'
 
 export interface OpenAiToolDefinition {
@@ -187,12 +197,192 @@ function findDocByHint(docs: DocumentItem[], hint: string): DocumentItem | undef
   )
 }
 
+const SKILL_PACK_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'search_skill_packs',
+    description:
+      '查阅已安装的外部教材 Skill 扩展包（精炼后的经典教材定义、定理前提、推导骨架与经典反例，附带原书链接）。属于课程资料库之外的外部补充，优先级严格低于用户自己的课程原文和笔记。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: '概念、定理或章节关键词（中英文均可）',
+        },
+        topK: {
+          type: 'number',
+          description: '返回章节片段数（默认 2，最多 4）',
+        },
+      },
+      required: ['query'],
+    },
+  },
+}
+
+const MATH_VERIFY_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'verify_math_calculation',
+    description:
+      '本地精确数学验算器（零幻觉，纯本机计算）。在做数值计算、求导、定积分、代数等价检验、矩阵行列式/秩/RREF/逆矩阵/线性方程组/乘法/特征值或检验特征对 (A, v, λ) 时主动调用以核对答案。',
+    parameters: {
+      type: 'object',
+      properties: {
+        operation: {
+          type: 'string',
+          enum: ['evaluate', 'derivative', 'integral', 'equivalence', 'matrix'],
+          description: '验算类型',
+        },
+        expression: {
+          type: 'string',
+          description: '数学表达式（如 "sin(x)^2 + cos(x)^2"、"x^3 - 2*x"），支持 pi/e/sin/cos/tan/exp/ln/sqrt/abs/fact',
+        },
+        expression2: {
+          type: 'string',
+          description: '用于 equivalence 对比的第二个表达式',
+        },
+        variable: {
+          type: 'string',
+          enum: ['x', 't', 'n'],
+          description: '自变量名（默认 x）',
+        },
+        vars: {
+          type: 'object',
+          description: 'evaluate 时的变量赋值映射（如 {"x": 2}）',
+        },
+        at: { type: 'number', description: 'derivative 求导点' },
+        order: { type: 'number', enum: [1, 2], description: '导数阶数（1 或 2）' },
+        lower: { type: 'number', description: 'integral 下限' },
+        upper: { type: 'number', description: 'integral 上限' },
+        matrixOp: {
+          type: 'string',
+          enum: ['det', 'trace', 'rank', 'rref', 'inverse', 'solve', 'multiply', 'eigenvalues', 'check_eigenpair'],
+          description: 'matrix 运算类型',
+        },
+        matrix: {
+          type: 'array',
+          description: '二维数字矩阵（行优先），如 [[1,2],[3,4]]',
+          items: { type: 'array', items: { type: 'number' } },
+        },
+        matrixB: {
+          type: 'array',
+          description: 'multiply 时的右矩阵',
+          items: { type: 'array', items: { type: 'number' } },
+        },
+        vector: {
+          type: 'array',
+          description: 'solve 的右端向量 b 或 check_eigenpair 的特征向量 v',
+          items: { type: 'number' },
+        },
+        lambda: { type: 'number', description: 'check_eigenpair 的特征值 λ' },
+      },
+      required: ['operation'],
+    },
+  },
+}
+
+const ARXIV_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'search_arxiv_papers',
+    description: '通过 arXiv 公开接口检索学术论文或按 arXiv 编号（如 1706.03762）查询论文标题、作者、摘要和 PDF 链接。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '论文关键词、标题或 arXiv 编号' },
+        maxResults: { type: 'number', description: '返回条数（1-6，默认 4）' },
+      },
+      required: ['query'],
+    },
+  },
+}
+
+const WIKIPEDIA_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'lookup_wikipedia',
+    description: '查询 Wikipedia 公开词条摘要与出处链接，用于快速核对背景概念或专有名词。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '概念或术语名称' },
+        lang: { type: 'string', enum: ['en', 'zh'], description: '语言（默认 en，中文词条传 zh）' },
+      },
+      required: ['query'],
+    },
+  },
+}
+
+const OBSIDIAN_SEARCH_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'search_obsidian_vault',
+    description: '检索用户本地 Obsidian 笔记库中的相关 Markdown 笔记，用于跨课程联想历史笔记。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索关键词' },
+        limit: { type: 'number', description: '返回篇数（默认 4）' },
+      },
+      required: ['query'],
+    },
+  },
+}
+
+const OBSIDIAN_EXPORT_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'export_to_obsidian',
+    description: '当用户明确要求把总结或笔记保存到本地 Obsidian 仓库时调用，写入指定 Markdown 文件。',
+    parameters: {
+      type: 'object',
+      properties: {
+        fileName: { type: 'string', description: '文件名（如 特征值总结.md）' },
+        content: { type: 'string', description: '完整的 Markdown 笔记正文' },
+      },
+      required: ['fileName', 'content'],
+    },
+  },
+}
+
+const ANKI_ADD_TOOL: OpenAiToolDefinition = {
+  type: 'function',
+  function: {
+    name: 'add_anki_card',
+    description: '当用户明确要求把概念、公式或易错题制成记忆卡片推送到本机 Anki 时调用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        front: { type: 'string', description: '卡片正面（问题或概念）' },
+        back: { type: 'string', description: '卡片背面（精炼解答、条件或反例）' },
+        deckName: { type: 'string', description: '可选，目标牌组名' },
+        tags: { type: 'array', items: { type: 'string' }, description: '可选标签列表' },
+      },
+      required: ['front', 'back'],
+    },
+  },
+}
+
 /**
- * Assemble all available tools: built-in workspace tools + connected external MCP server tools.
+ * Assemble all available tools: built-in workspace tools + enabled open connectors + external MCP server tools.
  */
 export async function getAvailableAgentTools(): Promise<OpenAiToolDefinition[]> {
   const tools: OpenAiToolDefinition[] = [...BUILTIN_TOOLS]
+  if (listInstalledSkillPacks().length > 0) {
+    tools.push(SKILL_PACK_TOOL)
+  }
+  const conn = loadConnectorsConfig()
+  if (conn.mathVerifierEnabled) tools.push(MATH_VERIFY_TOOL)
+  if (conn.arxivEnabled) tools.push(ARXIV_TOOL)
+  if (conn.wikipediaEnabled) tools.push(WIKIPEDIA_TOOL)
   const bridge = getDesktopBridge()
+  if (conn.obsidianEnabled && conn.obsidianVaultDir && bridge?.connectorObsidianSearch) {
+    tools.push(OBSIDIAN_SEARCH_TOOL, OBSIDIAN_EXPORT_TOOL)
+  }
+  if (conn.ankiEnabled && bridge?.connectorAnkiAdd) {
+    tools.push(ANKI_ADD_TOOL)
+  }
   if (bridge?.mcpListTools) {
     try {
       const mcpTools = await bridge.mcpListTools()
@@ -203,7 +393,7 @@ export async function getAvailableAgentTools(): Promise<OpenAiToolDefinition[]> 
             type: 'function',
             function: {
               name: t.namespacedName,
-              description: `[MCP · ${t.serverName}] ${t.description || t.name}`.slice(0, 500),
+              description: `[MCP ${t.serverName}] ${t.description || t.name}`.slice(0, 500),
               parameters:
                 t.inputSchema && typeof t.inputSchema === 'object'
                   ? t.inputSchema
@@ -232,11 +422,18 @@ export function getFriendlyToolTitle(name: string, args?: Record<string, unknown
   }
   if (name === 'read_course_notes') return '查看课程笔记'
   if (name === 'search_discipline_reference') return '查阅学科参考文档'
+  if (name === 'search_skill_packs') return '查阅教材扩展包'
+  if (name === 'verify_math_calculation') return '本地数学验算'
+  if (name === 'search_arxiv_papers') return '检索 arXiv 论文'
+  if (name === 'lookup_wikipedia') return '查询 Wikipedia'
+  if (name === 'search_obsidian_vault') return '检索 Obsidian 笔记'
+  if (name === 'export_to_obsidian') return '保存至 Obsidian'
+  if (name === 'add_anki_card') return '推送至 Anki'
   if (name === 'save_learner_memory') return '更新学习记忆'
   if (name === 'navigate_to_page') return '定位文档页码'
   if (name.startsWith('mcp__')) {
     const parts = name.split('__')
-    return `MCP · ${parts.slice(2).join('__') || name}`
+    return `MCP ${parts.slice(2).join('__') || name}`
   }
   return name
 }
@@ -470,6 +667,136 @@ export async function executeAgentTool(
         ok: true,
         summary: saved.fact.slice(0, 48),
         content: `已保存学习记忆（${category}）：${saved.fact}`,
+      }
+    }
+
+    case 'search_skill_packs': {
+      const query = String(args.query || '').trim()
+      const topK = Math.max(1, Math.min(4, Number(args.topK) || 2))
+      if (!query) {
+        return { ok: false, summary: '缺少查询词', content: 'Error: query is required.' }
+      }
+      const res = await retrieveSkillPackContext(query, folderId, runtime.folder?.discipline, topK)
+      if (res.hits.length === 0) {
+        return {
+          ok: true,
+          summary: '未命中教材扩展包内容',
+          content: '当前课程已启用的外部教材扩展包中未命中相关章节（可在设置中安装或启用对应学科包）。',
+        }
+      }
+      return {
+        ok: true,
+        summary: res.hits.map((h) => h.chapterTitle).join('，'),
+        content: res.promptBlock,
+      }
+    }
+
+    case 'verify_math_calculation': {
+      const result = verifyMathOperation(args as unknown as MathVerifyInput)
+      const text = formatMathVerifyResult(result)
+      return {
+        ok: result.ok,
+        summary: text.split('\n')[0].slice(0, 80),
+        content: text,
+      }
+    }
+
+    case 'search_arxiv_papers': {
+      const query = String(args.query || '').trim()
+      const maxResults = Math.max(1, Math.min(6, Number(args.maxResults) || 4))
+      if (!query) return { ok: false, summary: '缺少检索词', content: 'Error: query is required.' }
+      const res = await runArxivSearch(query, maxResults)
+      if (!res.ok) {
+        return { ok: false, summary: res.error || 'arXiv 请求失败', content: `arXiv error: ${res.error}` }
+      }
+      if (res.items.length === 0) {
+        return { ok: true, summary: '未找到相关论文', content: `arXiv 未检索到「${query}」相关论文。` }
+      }
+      const content = res.items
+        .map(
+          (p, i) =>
+            `[${i + 1}] ${p.title} (${p.published}, arXiv:${p.id})\n作者：${p.authors.join(', ')}\n链接：${p.absUrl} | PDF: ${p.pdfUrl}\n摘要：${p.summary}`,
+        )
+        .join('\n\n')
+      return {
+        ok: true,
+        summary: `命中 ${res.items.length} 篇论文`,
+        content,
+      }
+    }
+
+    case 'lookup_wikipedia': {
+      const query = String(args.query || '').trim()
+      const lang = args.lang === 'zh' ? 'zh' : 'en'
+      if (!query) return { ok: false, summary: '缺少词条名', content: 'Error: query is required.' }
+      const res = await runWikipediaLookup(query, lang)
+      if (!res.ok) {
+        return { ok: false, summary: res.error || '查询失败', content: `Wikipedia error: ${res.error}` }
+      }
+      if (!res.found) {
+        return { ok: true, summary: '未找到词条', content: `Wikipedia (${lang}) 未找到「${query}」。` }
+      }
+      return {
+        ok: true,
+        summary: res.title || query,
+        content: `### ${res.title}${res.description ? `（${res.description}）` : ''}\n${res.extract}\n出处：${res.url || ''}`,
+      }
+    }
+
+    case 'search_obsidian_vault': {
+      const query = String(args.query || '').trim()
+      const limit = Math.max(1, Math.min(6, Number(args.limit) || 4))
+      if (!query) return { ok: false, summary: '缺少检索词', content: 'Error: query is required.' }
+      const res = await searchObsidianNotes(query, limit)
+      if (!res.ok) {
+        return { ok: false, summary: res.error || '检索失败', content: `Obsidian error: ${res.error}` }
+      }
+      if (res.items.length === 0) {
+        return { ok: true, summary: '未找到匹配笔记', content: `在本地 Obsidian 笔记库中未找到与「${query}」匹配的笔记。` }
+      }
+      const content = res.items
+        .map((n, i) => `[${i + 1}] ${n.title} (${n.relativePath})\n${n.excerpt}`)
+        .join('\n\n')
+      return {
+        ok: true,
+        summary: res.items.map((n) => n.title).join('，'),
+        content,
+      }
+    }
+
+    case 'export_to_obsidian': {
+      const fileName = String(args.fileName || '').trim()
+      const content = String(args.content || '').trim()
+      if (!fileName || !content) {
+        return { ok: false, summary: '缺少文件名或内容', content: 'Error: fileName and content are required.' }
+      }
+      const res = await exportMarkdownToObsidian(fileName, content)
+      if (!res.ok) {
+        return { ok: false, summary: res.error || '写入失败', content: `Obsidian export error: ${res.error}` }
+      }
+      return {
+        ok: true,
+        summary: `已保存 ${fileName}`,
+        content: `已保存至本地 Obsidian：${res.savedPath}`,
+      }
+    }
+
+    case 'add_anki_card': {
+      const front = String(args.front || '').trim()
+      const back = String(args.back || '').trim()
+      if (!front || !back) {
+        return { ok: false, summary: '缺少卡片正反面内容', content: 'Error: front and back are required.' }
+      }
+      const deckName = typeof args.deckName === 'string' ? args.deckName.trim() : undefined
+      const tags = Array.isArray(args.tags) ? args.tags.map(String) : undefined
+      const res = await pushCardToAnki({ front, back, deckName, tags })
+      if (!res.ok) {
+        return { ok: false, summary: res.error || '推送失败', content: `AnkiConnect error: ${res.error}` }
+      }
+      return {
+        ok: true,
+        summary: `已添加到牌组 ${res.deckName}`,
+        content: `已推送卡片至本机 Anki 牌组「${res.deckName}」（noteId=${res.noteId}）。`,
       }
     }
 

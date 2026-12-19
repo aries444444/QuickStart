@@ -1,0 +1,19 @@
+{
+  "id": "cs-algorithms-os",
+  "name": "算法与操作系统经典精炼",
+  "version": "1.0.0",
+  "discipline": "cs",
+  "description": "用不变式、复杂度分析与执行轨迹解释图算法、动态规划、并发、分页和调度。",
+  "sources": [
+    {
+      "title": "Operating Systems: Three Easy Pieces (OSTEP)",
+      "author": "Remzi H. Arpaci-Dusseau and Andrea C. Arpaci-Dusseau",
+      "url": "https://pages.cs.wisc.edu/~remzi/OSTEP/"
+    },
+    {
+      "title": "MIT OCW 6.006 Introduction to Algorithms, Spring 2020",
+      "author": "Erik Demaine, Jason Ku and Justin Solomon",
+      "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/"
+    }
+  ]
+}

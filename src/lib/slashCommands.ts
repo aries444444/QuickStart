@@ -7,6 +7,7 @@ export type SlashCommandName =
   | 'context'
   | 'memory'
   | 'search'
+  | 'skills'
   | 'mcp'
   | 'export'
   | 'help'
@@ -33,6 +34,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     acceptsArgs: true,
     requiresArgs: true,
   },
+  { name: 'skills', usage: '/skills', description: '查看已启用的教材扩展包与连接器' },
   { name: 'mcp', usage: '/mcp', description: '查看或配置 MCP 工具' },
   { name: 'export', usage: '/export', description: '导出当前对话为 Markdown' },
   { name: 'help', usage: '/help', description: '查看可用指令' },

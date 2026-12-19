@@ -1,0 +1,44 @@
+[
+  {
+    "id": "math-linear-algebra",
+    "name": "线性代数核心教材精炼",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从基与线性映射到谱定理和奇异值分解，配有证明思路、计算例和反例。",
+    "sources": [
+      {
+        "title": "Linear Algebra Done Right (4th Ed., open access)",
+        "author": "Sheldon Axler",
+        "url": "https://linear.axler.net/"
+      },
+      {
+        "title": "MIT OCW 18.06 Linear Algebra, Spring 2010",
+        "author": "Gilbert Strang",
+        "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-linear-algebra.zip",
+    "sizeKb": 9.27
+  },
+  {
+    "id": "cs-algorithms-os",
+    "name": "算法与操作系统经典精炼",
+    "version": "1.0.0",
+    "discipline": "cs",
+    "description": "用不变式、复杂度分析与执行轨迹解释图算法、动态规划、并发、分页和调度。",
+    "sources": [
+      {
+        "title": "Operating Systems: Three Easy Pieces (OSTEP)",
+        "author": "Remzi H. Arpaci-Dusseau and Andrea C. Arpaci-Dusseau",
+        "url": "https://pages.cs.wisc.edu/~remzi/OSTEP/"
+      },
+      {
+        "title": "MIT OCW 6.006 Introduction to Algorithms, Spring 2020",
+        "author": "Erik Demaine, Jason Ku and Justin Solomon",
+        "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-algorithms-os.zip",
+    "sizeKb": 8.87
+  }
+]

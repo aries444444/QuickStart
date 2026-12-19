@@ -11,7 +11,9 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileText,
+  FolderOpen,
   Highlighter,
   Loader2,
   MessageSquarePlus,
@@ -19,9 +21,11 @@ import {
   Pencil,
   Pin,
   PinOff,
+  RefreshCw,
   Search,
   Square,
   Trash2,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react'
@@ -64,8 +68,31 @@ import {
   type ArchivedConversation,
 } from '../lib/chatArchive'
 import { getDesktopBridge, saveExportFile, type McpServerConfig } from '../lib/export'
+import {
+  getActiveConnectorNames,
+  loadConnectorsConfig,
+  pickObsidianVaultFolder,
+  saveConnectorsConfig,
+  testAnkiConnection,
+  type OpenConnectorsConfig,
+} from '../lib/connectors'
 import { formatRagPromptContext, retrieveCourseContextHybrid } from '../lib/courseRag'
 import { getDisciplinePack, retrieveDisciplineReferences } from '../lib/disciplinePacks'
+import {
+  DEFAULT_SKILL_REGISTRY_URL,
+  downloadAndInstallSkillPack,
+  fetchSkillPackRegistry,
+  formatSkillPackStatusLines,
+  getCourseEnabledSkillPackIds,
+  installSkillPack,
+  listInstalledSkillPacks,
+  parseSkillPackFiles,
+  retrieveSkillPackContext,
+  toggleCourseSkillPack,
+  uninstallSkillPack,
+  type InstalledSkillPack,
+  type SkillPackRegistryEntry,
+} from '../lib/skillPacks'
 import {
   deleteLearnerMemory,
   getMemoriesForCourse,
@@ -183,8 +210,24 @@ export function StudentAgentDock({
     Array<{ id: string; name: string; connected: boolean; toolCount: number; error?: string }>
   >([])
   const [savingMcp, setSavingMcp] = useState(false)
+  const [skillsOpen, setSkillsOpen] = useState(false)
+  const [installedSkills, setInstalledSkills] = useState<InstalledSkillPack[]>(() =>
+    listInstalledSkillPacks(),
+  )
+  const [skillBindTick, setSkillBindTick] = useState(0)
+  const [registryEntries, setRegistryEntries] = useState<SkillPackRegistryEntry[]>([])
+  const [loadingRegistry, setLoadingRegistry] = useState(false)
+  const [installingSkillId, setInstallingSkillId] = useState<string | null>(null)
+  const [connectorsOpen, setConnectorsOpen] = useState(false)
+  const [connectorsCfg, setConnectorsCfg] = useState<OpenConnectorsConfig>(() =>
+    loadConnectorsConfig(),
+  )
+  const [ankiStatusMsg, setAnkiStatusMsg] = useState<string | null>(null)
+  const [testingAnki, setTestingAnki] = useState(false)
   const [slashIndex, setSlashIndex] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState(false)
+
+  const skillFileInputRef = useRef<HTMLInputElement | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef<boolean>(false)
@@ -530,6 +573,14 @@ export function StudentAgentDock({
         const mcpToolsCount = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0)
         const memStats = getMemoryStatsForCourse(learnerProfile.folderId)
         const disciplinePack = getDisciplinePack(activeFolder?.discipline)
+        const activeConnectors = getActiveConnectorNames(connectorsCfg)
+        const enabledSkillIds = getCourseEnabledSkillPackIds(
+          activeFolder?.id ?? '',
+          activeFolder?.discipline,
+        )
+        const enabledSkillNames = installedSkills
+          .filter((p) => enabledSkillIds.includes(p.manifest.id))
+          .map((p) => p.manifest.name)
 
         const lines = [
           `**当前上下文状态**`,
@@ -539,8 +590,25 @@ export function StudentAgentDock({
           ...(disciplinePack
             ? [`- 学科参考：${disciplinePack.label}（已配备 ${disciplinePack.docs.length} 份参考文档）`]
             : []),
+          `- 教材扩展包：${enabledSkillNames.length > 0 ? enabledSkillNames.join('、') : '未启用（可在设置中安装）'}`,
+          `- 开放连接器：${activeConnectors.length > 0 ? activeConnectors.join('、') : '全部关闭'}`,
           `- 长期记忆：活跃 ${memStats.active} 条（常驻偏好 ${memStats.pinnedPreferences}${memStats.archived > 0 ? `，已归档 ${memStats.archived}` : ''}）`,
           `- MCP 工具：${connectedMcp.length > 0 ? `${connectedMcp.length} 个服务已连接（${mcpToolsCount} 个外部工具）` : '未连接外部服务'}`,
+        ]
+        appendNotice(lines.join('\n'))
+        return true
+      }
+
+      case 'skills': {
+        const packLines = formatSkillPackStatusLines(
+          activeFolder?.id ?? '',
+          activeFolder?.discipline,
+        )
+        const activeConns = getActiveConnectorNames(connectorsCfg)
+        const lines = [
+          `**教材扩展包与开放连接器**`,
+          ...packLines,
+          `- 已开启连接器：${activeConns.length > 0 ? activeConns.join('、') : '无'}`,
         ]
         appendNotice(lines.join('\n'))
         return true
@@ -725,6 +793,15 @@ export function StudentAgentDock({
       if (ctrl.signal.aborted) return
 
       const ragPromptBlock = formatRagPromptContext(ragResult)
+      // External textbook Skill Packs enabled for this course (strictly lower priority than user course docs)
+      const skillPackRef = await retrieveSkillPackContext(
+        rawText,
+        activeFolder?.id ?? '',
+        activeFolder?.discipline,
+        2,
+      )
+      if (ctrl.signal.aborted) return
+
       // On-demand discipline reference pack (only when the course has an explicit discipline)
       const disciplineRef = await retrieveDisciplineReferences({
         discipline: activeFolder?.discipline,
@@ -737,6 +814,7 @@ export function StudentAgentDock({
         adaptiveCtx,
         memoryBlock,
         ragPromptBlock,
+        skillPackRef.promptBlock,
         disciplineRef.promptBlock,
       ]
         .filter(Boolean)
@@ -2013,6 +2091,437 @@ export function StudentAgentDock({
               apiKey={byok.apiKey}
               onChange={(patch) => setByok((p) => ({ ...p, ...patch }))}
             />
+          </div>
+
+          {/* Collapsible Discipline Skill Extension Packs */}
+          {(() => {
+            void skillBindTick
+            const currentFolderId = activeFolder?.id ?? ''
+            const enabledIds = getCourseEnabledSkillPackIds(currentFolderId, activeFolder?.discipline)
+            const activeForCourse = installedSkills.filter((p) =>
+              enabledIds.includes(p.manifest.id),
+            ).length
+            return (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setSkillsOpen((v) => !v)}
+                  className="flex w-full items-center justify-between text-left"
+                >
+                  <span className="text-xs font-medium text-zinc-200">教材扩展包</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                    {installedSkills.length > 0
+                      ? `本课启用 ${activeForCourse}/${installedSkills.length}`
+                      : '未安装'}
+                    {skillsOpen ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                  </span>
+                </button>
+
+                {skillsOpen && (
+                  <div className="space-y-2.5 pt-1">
+                    <p className="text-[10.5px] leading-relaxed text-zinc-500">
+                      按学科安装公开教材精炼包，作为当前资料库之外的外部补充参考（优先级低于你的课程原件）。
+                    </p>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={loadingRegistry}
+                        onClick={async () => {
+                          setLoadingRegistry(true)
+                          try {
+                            const entries = await fetchSkillPackRegistry(DEFAULT_SKILL_REGISTRY_URL)
+                            setRegistryEntries(entries)
+                            if (entries.length === 0) {
+                              onNotify?.('扩展包仓库暂无可下载条目', 'info')
+                            }
+                          } catch (err) {
+                            onNotify?.(
+                              err instanceof Error ? `拉取失败：${err.message}` : '无法连接 GitHub 仓库',
+                              'error',
+                            )
+                          } finally {
+                            setLoadingRegistry(false)
+                          }
+                        }}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${loadingRegistry ? 'animate-spin' : ''}`} />
+                        {loadingRegistry ? '拉取中…' : '从 GitHub 获取'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => skillFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white"
+                      >
+                        <Upload className="h-3 w-3" />
+                        导入 .zip
+                      </button>
+                      <input
+                        ref={skillFileInputRef}
+                        type="file"
+                        accept=".zip,.md,.json"
+                        multiple
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = e.target.files
+                          if (!files || files.length === 0) return
+                          try {
+                            const parsed = await parseSkillPackFiles(files)
+                            const next = installSkillPack(parsed)
+                            setInstalledSkills(next)
+                            setSkillBindTick((t) => t + 1)
+                            onNotify?.(`已导入扩展包「${parsed.manifest.name}」`, 'success')
+                          } catch (err) {
+                            onNotify?.(
+                              err instanceof Error ? err.message : '导入扩展包失败',
+                              'error',
+                            )
+                          } finally {
+                            e.target.value = ''
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {/* Installed Packs */}
+                    {installedSkills.length > 0 && (
+                      <div className="space-y-1.5">
+                        {installedSkills.map((pack) => {
+                          const enabled = enabledIds.includes(pack.manifest.id)
+                          return (
+                            <div
+                              key={pack.manifest.id}
+                              className="rounded-lg border border-zinc-800/90 bg-zinc-950/60 px-2.5 py-2 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={enabled}
+                                    onChange={() => {
+                                      toggleCourseSkillPack(
+                                        currentFolderId,
+                                        pack.manifest.id,
+                                        activeFolder?.discipline,
+                                      )
+                                      setSkillBindTick((t) => t + 1)
+                                    }}
+                                    className="h-3.5 w-3.5 rounded border-zinc-700 accent-zinc-200"
+                                  />
+                                  <span className="truncate text-[11.5px] font-medium text-zinc-200">
+                                    {pack.manifest.name}
+                                  </span>
+                                </label>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <span className="text-[10px] text-zinc-500">
+                                    {pack.chapters.length} 章
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInstalledSkills(uninstallSkillPack(pack.manifest.id))
+                                      setSkillBindTick((t) => t + 1)
+                                      onNotify?.(`已移除「${pack.manifest.name}」`, 'info')
+                                    }}
+                                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-rose-300"
+                                    title="移除扩展包"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                              {pack.manifest.sources.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-5">
+                                  {pack.manifest.sources.slice(0, 2).map((src) => (
+                                    <a
+                                      key={src.url}
+                                      href={src.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-0.5 text-[10px] text-zinc-500 hover:text-zinc-300"
+                                    >
+                                      <span>{src.title}</span>
+                                      <ExternalLink className="h-2.5 w-2.5" />
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {/* Remote GitHub Registry Results */}
+                    {registryEntries.length > 0 && (
+                      <div className="space-y-1.5 border-t border-zinc-800/70 pt-2">
+                        <div className="text-[10.5px] font-medium text-zinc-400">可下载扩展包</div>
+                        {registryEntries.map((entry) => {
+                          const isInstalled = installedSkills.some(
+                            (p) => p.manifest.id === entry.id,
+                          )
+                          const isInstalling = installingSkillId === entry.id
+                          return (
+                            <div
+                              key={entry.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/70 bg-zinc-950/40 px-2.5 py-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[11px] font-medium text-zinc-200">
+                                  {entry.name}
+                                </div>
+                                <div className="truncate text-[10px] text-zinc-500">
+                                  {entry.description}
+                                  {entry.sizeKb ? `（${entry.sizeKb} KB）` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isInstalling}
+                                onClick={async () => {
+                                  setInstallingSkillId(entry.id)
+                                  try {
+                                    const pack = await downloadAndInstallSkillPack(entry)
+                                    setInstalledSkills(listInstalledSkillPacks())
+                                    setSkillBindTick((t) => t + 1)
+                                    onNotify?.(`已安装「${pack.manifest.name}」`, 'success')
+                                  } catch (err) {
+                                    onNotify?.(
+                                      err instanceof Error ? `安装失败：${err.message}` : '下载失败',
+                                      'error',
+                                    )
+                                  } finally {
+                                    setInstallingSkillId(null)
+                                  }
+                                }}
+                                className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10.5px] text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                              >
+                                {isInstalling ? '安装中…' : isInstalled ? '更新' : '安装'}
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* Collapsible Open Research & Local Connectors */}
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => setConnectorsOpen((v) => !v)}
+              className="flex w-full items-center justify-between text-left"
+            >
+              <span className="text-xs font-medium text-zinc-200">开放连接器</span>
+              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                {getActiveConnectorNames(connectorsCfg).length} 已开启
+                {connectorsOpen ? (
+                  <ChevronDown className="h-3 w-3" />
+                ) : (
+                  <ChevronRight className="h-3 w-3" />
+                )}
+              </span>
+            </button>
+
+            {connectorsOpen && (
+              <div className="space-y-2 pt-1 text-[11px]">
+                <p className="text-[10.5px] leading-relaxed text-zinc-500">
+                  仅连接纯本机开放工具与公开科研接口，不接入闭源账号体系。
+                </p>
+
+                {/* Math Verifier */}
+                <label className="flex cursor-pointer items-center justify-between rounded-lg bg-zinc-950/60 px-2.5 py-2">
+                  <div>
+                    <div className="text-zinc-200">本地公式验算</div>
+                    <div className="text-[10px] text-zinc-500">矩阵、特征值、微积分本机精确核对</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={connectorsCfg.mathVerifierEnabled}
+                    onChange={(e) =>
+                      setConnectorsCfg(
+                        saveConnectorsConfig({
+                          ...connectorsCfg,
+                          mathVerifierEnabled: e.target.checked,
+                        }),
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-zinc-200"
+                  />
+                </label>
+
+                {/* arXiv */}
+                <label className="flex cursor-pointer items-center justify-between rounded-lg bg-zinc-950/60 px-2.5 py-2">
+                  <div>
+                    <div className="text-zinc-200">arXiv 论文检索</div>
+                    <div className="text-[10px] text-zinc-500">公开 Atom 接口查论文摘要与链接</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={connectorsCfg.arxivEnabled}
+                    onChange={(e) =>
+                      setConnectorsCfg(
+                        saveConnectorsConfig({ ...connectorsCfg, arxivEnabled: e.target.checked }),
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-zinc-200"
+                  />
+                </label>
+
+                {/* Wikipedia */}
+                <label className="flex cursor-pointer items-center justify-between rounded-lg bg-zinc-950/60 px-2.5 py-2">
+                  <div>
+                    <div className="text-zinc-200">Wikipedia 查证</div>
+                    <div className="text-[10px] text-zinc-500">公开词条摘要与出处链接</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={connectorsCfg.wikipediaEnabled}
+                    onChange={(e) =>
+                      setConnectorsCfg(
+                        saveConnectorsConfig({
+                          ...connectorsCfg,
+                          wikipediaEnabled: e.target.checked,
+                        }),
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-zinc-200"
+                  />
+                </label>
+
+                {/* Local Obsidian Vault (Desktop) */}
+                {Boolean(getDesktopBridge()?.connectorObsidianSelect) && (
+                  <div className="rounded-lg bg-zinc-950/60 px-2.5 py-2 space-y-1.5">
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <div>
+                        <div className="text-zinc-200">Obsidian 本地笔记库</div>
+                        <div className="text-[10px] text-zinc-500">读写本机 Markdown 文件夹</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={connectorsCfg.obsidianEnabled}
+                        onChange={(e) =>
+                          setConnectorsCfg(
+                            saveConnectorsConfig({
+                              ...connectorsCfg,
+                              obsidianEnabled: e.target.checked,
+                            }),
+                          )
+                        }
+                        className="h-3.5 w-3.5 accent-zinc-200"
+                      />
+                    </label>
+                    {connectorsCfg.obsidianEnabled && (
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        <span
+                          className="min-w-0 flex-1 truncate rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1 font-mono text-[10px] text-zinc-400"
+                          title={connectorsCfg.obsidianVaultDir || '未选择'}
+                        >
+                          {connectorsCfg.obsidianVaultDir || '未选择文件夹'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const dir = await pickObsidianVaultFolder(
+                              connectorsCfg.obsidianVaultDir,
+                            )
+                            if (dir) {
+                              setConnectorsCfg(
+                                saveConnectorsConfig({ ...connectorsCfg, obsidianVaultDir: dir }),
+                              )
+                              onNotify?.('已绑定 Obsidian 目录', 'success')
+                            }
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10.5px] text-zinc-200 hover:bg-zinc-800"
+                        >
+                          <FolderOpen className="h-3 w-3" />
+                          选择
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Local AnkiConnect (Desktop) */}
+                {Boolean(getDesktopBridge()?.connectorAnkiStatus) && (
+                  <div className="rounded-lg bg-zinc-950/60 px-2.5 py-2 space-y-1.5">
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <div>
+                        <div className="text-zinc-200">AnkiConnect（本机）</div>
+                        <div className="text-[10px] text-zinc-500">
+                          通过 127.0.0.1 推送记忆卡片到本机 Anki
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={connectorsCfg.ankiEnabled}
+                        onChange={(e) =>
+                          setConnectorsCfg(
+                            saveConnectorsConfig({
+                              ...connectorsCfg,
+                              ankiEnabled: e.target.checked,
+                            }),
+                          )
+                        }
+                        className="h-3.5 w-3.5 accent-zinc-200"
+                      />
+                    </label>
+                    {connectorsCfg.ankiEnabled && (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            value={connectorsCfg.ankiDefaultDeck}
+                            onChange={(e) =>
+                              setConnectorsCfg(
+                                saveConnectorsConfig({
+                                  ...connectorsCfg,
+                                  ankiDefaultDeck: e.target.value,
+                                }),
+                              )
+                            }
+                            placeholder="默认牌组名（如 QuickStart）"
+                            className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900/80 px-2 py-1 text-[10.5px] text-zinc-200 outline-none focus:border-zinc-600"
+                          />
+                          <button
+                            type="button"
+                            disabled={testingAnki}
+                            onClick={async () => {
+                              setTestingAnki(true)
+                              try {
+                                const res = await testAnkiConnection(connectorsCfg.ankiEndpoint)
+                                setAnkiStatusMsg(
+                                  res.connected
+                                    ? `已连接（${res.decks.length} 个牌组）`
+                                    : res.error || '未检测到运行中的 Anki',
+                                )
+                              } finally {
+                                setTestingAnki(false)
+                              }
+                            }}
+                            className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10.5px] text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                          >
+                            {testingAnki ? '检测中…' : '检测'}
+                          </button>
+                        </div>
+                        {ankiStatusMsg && (
+                          <div className="text-[10px] text-zinc-400">{ankiStatusMsg}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Collapsible External MCP Protocol Config (Desktop only, quiet by default) */}

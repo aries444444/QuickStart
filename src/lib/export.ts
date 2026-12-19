@@ -58,6 +58,76 @@ interface DesktopBridge {
     rate?: number
   }) => Promise<{ ok: boolean; audioBase64?: string; mimeType?: string; error?: string }>
   setTheme?: (theme: 'dark' | 'light') => Promise<{ ok: boolean }>
+  fetchUrlText?: (url: string) => Promise<{ ok: boolean; text?: string; error?: string }>
+  fetchUrlBase64?: (
+    url: string,
+  ) => Promise<{ ok: boolean; base64?: string; byteLength?: number; error?: string }>
+  connectorArxivSearch?: (payload: {
+    query: string
+    maxResults?: number
+  }) => Promise<{
+    ok: boolean
+    items: Array<{
+      id: string
+      title: string
+      authors: string[]
+      published: string
+      summary: string
+      absUrl: string
+      pdfUrl: string
+    }>
+    error?: string
+  }>
+  connectorWikiLookup?: (payload: {
+    query: string
+    lang?: 'en' | 'zh'
+  }) => Promise<{
+    ok: boolean
+    found: boolean
+    title?: string
+    description?: string
+    extract?: string
+    url?: string
+    lang?: string
+    error?: string
+  }>
+  connectorObsidianSelect?: (currentDir?: string) => Promise<string | null>
+  connectorObsidianSearch?: (payload: {
+    vaultDir: string
+    query: string
+    limit?: number
+  }) => Promise<{
+    ok: boolean
+    scannedCount?: number
+    items: Array<{
+      title: string
+      relativePath: string
+      score: number
+      excerpt: string
+      updatedAt: string
+    }>
+    error?: string
+  }>
+  connectorObsidianExport?: (payload: {
+    vaultDir: string
+    subFolder?: string
+    fileName: string
+    content: string
+  }) => Promise<{ ok: boolean; savedPath?: string; error?: string }>
+  connectorAnkiStatus?: (endpoint?: string) => Promise<{
+    ok: boolean
+    connected: boolean
+    version?: number
+    decks: string[]
+    error?: string
+  }>
+  connectorAnkiAdd?: (payload: {
+    endpoint?: string
+    deckName?: string
+    front: string
+    back: string
+    tags?: string[]
+  }) => Promise<{ ok: boolean; noteId?: number; deckName?: string; error?: string }>
 }
 
 export interface McpServerConfig {
