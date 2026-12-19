@@ -298,6 +298,7 @@ export function DocumentReader({
   const [pdfDoc, setPdfDoc] = useState<LoadedPdf | null>(null)
   const [numPages, setNumPages] = useState(1)
   const [pageNumber, setPageNumber] = useState(1)
+  const [pageInput, setPageInput] = useState<string | null>(null)
   const [scale, setScale] = useState(1.0)
   const [loadingDoc, setLoadingDoc] = useState(false)
   const [docError, setDocError] = useState<string | null>(null)
@@ -330,6 +331,16 @@ export function DocumentReader({
   const [englishAccent, setEnglishAccent] = useState<EnglishAccent>(() =>
     loadPreferredEnglishAccent(),
   )
+
+  const commitPageInput = useCallback(() => {
+    if (pageInput === null) return
+    const trimmed = pageInput.trim()
+    setPageInput(null)
+    if (!trimmed) return
+    const parsed = Number.parseInt(trimmed, 10)
+    if (!Number.isFinite(parsed)) return
+    setPageNumber(Math.max(1, Math.min(numPages, parsed)))
+  }, [pageInput, numPages])
   const lastSpokenSourceRef = useRef<string>('')
 
   const originalIsChinese = useMemo(() => {
@@ -1387,15 +1398,28 @@ export function DocumentReader({
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
               <input
-                type="number"
-                min={1}
-                max={numPages}
-                value={pageNumber}
-                onChange={(e) => {
-                  const v = Number(e.target.value)
-                  if (v >= 1 && v <= numPages) setPageNumber(v)
+                type="text"
+                inputMode="numeric"
+                value={pageInput ?? String(pageNumber)}
+                onFocus={(e) => {
+                  setPageInput(String(pageNumber))
+                  e.currentTarget.select()
                 }}
-                className="w-9 bg-transparent text-center font-mono text-xs text-white outline-none"
+                onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ''))}
+                onBlur={commitPageInput}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitPageInput()
+                    e.currentTarget.blur()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setPageInput(null)
+                    e.currentTarget.blur()
+                  }
+                }}
+                aria-label="当前页码"
+                className="w-10 bg-transparent text-center font-mono text-xs text-white outline-none"
               />
               <span className="pr-1 text-slate-500">/ {numPages}</span>
               <button
