@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, session, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { McpClientManager } from './mcpClient.mjs'
@@ -19,6 +20,7 @@ import {
   searchArxiv,
   searchLocalObsidianVault,
   selectLocalVaultDir,
+  setConnectorFetch,
 } from './connectorService.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -91,6 +93,7 @@ function getMcpManager() {
     mcpManager = new McpClientManager({
       userDataDir: app.getPath('userData'),
       log,
+      fetchImpl: (url, init) => net.fetch(url, init),
     })
   }
   return mcpManager
@@ -463,9 +466,104 @@ try {
 
 function startStaticServer() {
   return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
       try {
         const reqUrl = new URL(req.url || '/', 'http://127.0.0.1')
+
+        // Local-only streaming proxy for BYOK LLM APIs (eliminates CORS & inherits OS proxy/VPN via Electron net.fetch)
+        if (reqUrl.pathname === '/__qs_api_proxy') {
+          const remote = req.socket?.remoteAddress || ''
+          if (remote && !/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(remote)) {
+            res.writeHead(403)
+            res.end('Forbidden')
+            return
+          }
+          const rawTarget = req.headers['x-qs-target-url']
+          const targetUrl = Array.isArray(rawTarget) ? rawTarget[0] : rawTarget
+          let parsed
+          try {
+            parsed = new URL(String(targetUrl || '').trim())
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+              throw new Error('Unsupported protocol')
+            }
+          } catch {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ error: '无效的目标接口地址' }))
+            return
+          }
+
+          const upstreamController = new AbortController()
+          const onClientClose = () => {
+            if (!res.writableEnded) upstreamController.abort()
+          }
+          res.on('close', onClientClose)
+
+          try {
+            const chunks = []
+            for await (const chunk of req) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+            }
+            const bodyBuf = chunks.length > 0 ? Buffer.concat(chunks) : undefined
+
+            const forwardHeaders = {}
+            for (const key of [
+              'authorization',
+              'content-type',
+              'accept',
+              'http-referer',
+              'x-title',
+              'x-api-key',
+              'api-key',
+              'anthropic-version',
+              'openai-organization',
+            ]) {
+              const val = req.headers[key]
+              if (typeof val === 'string' && val) forwardHeaders[key] = val
+            }
+
+            const upstream = await net.fetch(parsed.toString(), {
+              method: req.method || 'GET',
+              headers: forwardHeaders,
+              body: req.method && req.method !== 'GET' && req.method !== 'HEAD' ? bodyBuf : undefined,
+              signal: upstreamController.signal,
+            })
+
+            const respHeaders = { 'Cache-Control': 'no-cache' }
+            const ct = upstream.headers.get('content-type')
+            if (ct) respHeaders['Content-Type'] = ct
+            res.writeHead(upstream.status, respHeaders)
+
+            if (!upstream.body) {
+              res.end()
+              return
+            }
+            const nodeStream = Readable.fromWeb(upstream.body)
+            nodeStream.on('error', (streamErr) => {
+              if (streamErr?.name !== 'AbortError') {
+                log(`LLM proxy stream error (${parsed.host}): ${streamErr?.message || streamErr}`)
+              }
+              if (!res.writableEnded) res.end()
+            })
+            nodeStream.pipe(res)
+          } catch (proxyErr) {
+            if (upstreamController.signal.aborted || proxyErr?.name === 'AbortError') {
+              if (!res.writableEnded) res.end()
+              return
+            }
+            const detail = proxyErr?.cause?.code || proxyErr?.message || String(proxyErr)
+            log(`LLM proxy error (${parsed.host}): ${detail}`)
+            if (!res.headersSent) {
+              res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' })
+              res.end(JSON.stringify({ error: detail, host: parsed.host }))
+            } else if (!res.writableEnded) {
+              res.end()
+            }
+          } finally {
+            res.off('close', onClientClose)
+          }
+          return
+        }
+
         const decodedPath = decodeURIComponent(reqUrl.pathname)
         const safeRelPath = path.normalize(decodedPath).replace(/^(\.\.(\/|\\|$))+/, '')
         let filePath = path.join(DIST_DIR, safeRelPath === '/' ? 'index.html' : safeRelPath)
@@ -642,6 +740,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.whenReady().then(() => {
+    setConnectorFetch((url, init) => net.fetch(url, init))
     registerIpcHandlers()
     createWindow()
   })

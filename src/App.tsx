@@ -330,7 +330,9 @@ export function App() {
       setLocalFileMap(restored.fileMap)
       setDocuments([...validRestoredDocs, ...bundledDocs])
 
-      checkBackendHealth(settings.backendUrl).then(setBackendHealth)
+      if (settings.preferBackend) {
+        checkBackendHealth(settings.backendUrl).then(setBackendHealth)
+      }
       syncDownloadDirToDesktop(settings.downloadDir)
     }
     init()
@@ -361,6 +363,21 @@ export function App() {
     setSettings(next)
     saveSettings(next)
     syncDownloadDirToDesktop(next.downloadDir)
+    if (
+      next.aiApiBaseUrl !== settings.aiApiBaseUrl ||
+      next.aiModel !== settings.aiModel ||
+      next.aiApiKey !== settings.aiApiKey
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('qs-api-config-updated', {
+          detail: {
+            baseUrl: next.aiApiBaseUrl,
+            model: next.aiModel,
+            apiKey: next.aiApiKey,
+          },
+        }),
+      )
+    }
   }
 
   const updateDocument = useCallback((docId: string, patch: Partial<DocumentItem>) => {
@@ -1507,6 +1524,16 @@ export function App() {
             annotationsMap={annotationsMap}
             activeDoc={currentOpenDoc}
             qsSettings={settings}
+            onSyncApiSettings={(cfg) => {
+              const next: AppSettings = {
+                ...settings,
+                aiApiBaseUrl: cfg.baseUrl,
+                aiModel: cfg.model,
+                aiApiKey: cfg.apiKey,
+              }
+              setSettings(next)
+              saveSettings(next)
+            }}
             onSaveToNewNote={handleSaveAgentToNewNote}
             onSaveToPageAnnotation={handleSaveAgentToPageAnnotation}
             onJumpToPage={handleJumpToDocPage}

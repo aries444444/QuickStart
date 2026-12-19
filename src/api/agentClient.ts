@@ -1,29 +1,13 @@
 import type { AppSettings } from '../types'
 import type { OpenAiToolDefinition, ToolExecutionResult } from '../lib/agentTools'
+import { llmFetch, normalizeLlmBaseUrl } from '../lib/llmFetch'
 
 export type AgentMode = 'socratic' | 'explain' | 'coach' | 'sprint'
-export type AgentRunTarget = 'local' | 'cloud'
 
 export interface ByokConfig {
   baseUrl: string
   apiKey: string
   model: string
-}
-
-export interface AgentModelEntry {
-  id: string
-  name: string
-  provider: string
-  baseUrl: string
-  apiKey?: string
-  hasApiKey?: boolean
-  apiKeyMasked?: string
-  modelId: string
-  role: string
-  priority: number
-  enabled: boolean
-  lastLatencyMs?: number | null
-  lastStatus?: string | null
 }
 
 export interface AgentTraceEvent {
@@ -60,98 +44,64 @@ export interface AgentSession {
   updatedAt: string
 }
 
-export interface AgentDoc {
-  id: string
-  title: string
-  fileName: string
-  charCount: number
-  chunkCount: number
-  createdAt: string
-}
-
-export interface AgentHealth {
-  ok: boolean
-  version: string
-  activeModels: number
-  localLoraReady: boolean
-}
-
-const DEFAULT_AGENT_BASE = 'http://127.0.0.1:8765'
-const STORAGE_KEY = 'qs_student_agent_base_url'
-const TARGET_KEY = 'qs_student_agent_target'
 const BYOK_KEY = 'qs_student_agent_byok_v1'
-const LOCAL_CHAT_STORE_KEY = 'qs_student_agent_local_chats_v1'
-
-export function loadAgentBaseUrl(): string {
-  try {
-    return localStorage.getItem(STORAGE_KEY) || DEFAULT_AGENT_BASE
-  } catch {
-    return DEFAULT_AGENT_BASE
-  }
-}
-
-export function saveAgentBaseUrl(url: string): string {
-  const clean = (url || DEFAULT_AGENT_BASE).trim().replace(/\/+$/, '')
-  try {
-    localStorage.setItem(STORAGE_KEY, clean)
-  } catch {
-    // Ignore storage errors
-  }
-  return clean
-}
-
-export function loadAgentRunTarget(): AgentRunTarget {
-  try {
-    return localStorage.getItem(TARGET_KEY) === 'cloud' ? 'cloud' : 'local'
-  } catch {
-    return 'local'
-  }
-}
-
-export function saveAgentRunTarget(target: AgentRunTarget): void {
-  try {
-    localStorage.setItem(TARGET_KEY, target)
-  } catch {
-    // Ignore storage errors
-  }
-}
+const DEFAULT_BYOK_BASE_URL = 'https://api.deepseek.com/v1'
+const DEFAULT_BYOK_MODEL = 'deepseek-flash'
 
 export function loadByokConfig(qsSettings?: AppSettings): ByokConfig {
   try {
     const raw = localStorage.getItem(BYOK_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ByokConfig>
-      if (parsed.baseUrl || parsed.apiKey || parsed.model) {
+      const savedBase = normalizeLlmBaseUrl(parsed.baseUrl || '')
+      const savedKey = (parsed.apiKey || '').trim()
+      const savedModel = (parsed.model || '').trim()
+      const isLocalEndpoint = /localhost|127\.0\.0\.1/i.test(savedBase)
+      if (savedKey || isLocalEndpoint) {
         return {
-          baseUrl: (parsed.baseUrl || 'https://api.deepseek.com/v1').trim(),
-          apiKey: (parsed.apiKey || '').trim(),
-          model: (parsed.model || 'deepseek-flash').trim(),
+          baseUrl: savedBase || DEFAULT_BYOK_BASE_URL,
+          apiKey: savedKey,
+          model: savedModel || DEFAULT_BYOK_MODEL,
+        }
+      }
+      // If dock config has no API key yet, prefer global Settings API key when configured
+      if (qsSettings?.aiApiKey?.trim()) {
+        return {
+          baseUrl: normalizeLlmBaseUrl(qsSettings.aiApiBaseUrl) || DEFAULT_BYOK_BASE_URL,
+          apiKey: qsSettings.aiApiKey.trim(),
+          model: (qsSettings.aiModel || DEFAULT_BYOK_MODEL).trim(),
+        }
+      }
+      if (savedBase || savedModel) {
+        return {
+          baseUrl: savedBase || DEFAULT_BYOK_BASE_URL,
+          apiKey: '',
+          model: savedModel || DEFAULT_BYOK_MODEL,
         }
       }
     }
   } catch {
     // Ignore
   }
-  // Automatically inherit from QuickStart global AI Settings if already filled
   if (qsSettings?.aiApiKey?.trim()) {
     return {
-      baseUrl: (qsSettings.aiApiBaseUrl || 'https://api.deepseek.com/v1').trim(),
+      baseUrl: normalizeLlmBaseUrl(qsSettings.aiApiBaseUrl) || DEFAULT_BYOK_BASE_URL,
       apiKey: qsSettings.aiApiKey.trim(),
-      model: (qsSettings.aiModel || 'deepseek-flash').trim(),
+      model: (qsSettings.aiModel || DEFAULT_BYOK_MODEL).trim(),
     }
   }
   return {
-    baseUrl: 'https://api.deepseek.com/v1',
+    baseUrl: DEFAULT_BYOK_BASE_URL,
     apiKey: '',
-    model: 'deepseek-flash',
+    model: DEFAULT_BYOK_MODEL,
   }
 }
 
 export function saveByokConfig(cfg: ByokConfig): ByokConfig {
   const clean: ByokConfig = {
-    baseUrl: (cfg.baseUrl || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, ''),
+    baseUrl: normalizeLlmBaseUrl(cfg.baseUrl) || DEFAULT_BYOK_BASE_URL,
     apiKey: (cfg.apiKey || '').trim(),
-    model: (cfg.model || 'deepseek-flash').trim(),
+    model: (cfg.model || DEFAULT_BYOK_MODEL).trim(),
   }
   try {
     localStorage.setItem(BYOK_KEY, JSON.stringify(clean))
@@ -159,71 +109,6 @@ export function saveByokConfig(cfg: ByokConfig): ByokConfig {
     // Ignore
   }
   return clean
-}
-
-// --- Local browser persistence for BYOK direct chats (works even with zero Python backend) ---
-
-interface LocalChatStore {
-  sessions: AgentSession[]
-  messagesBySession: Record<string, AgentMessage[]>
-}
-
-export function loadLocalByokChats(): LocalChatStore {
-  try {
-    const raw = localStorage.getItem(LOCAL_CHAT_STORE_KEY)
-    if (!raw) return { sessions: [], messagesBySession: {} }
-    const parsed = JSON.parse(raw) as Partial<LocalChatStore>
-    return {
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      messagesBySession:
-        parsed.messagesBySession && typeof parsed.messagesBySession === 'object'
-          ? parsed.messagesBySession
-          : {},
-    }
-  } catch {
-    return { sessions: [], messagesBySession: {} }
-  }
-}
-
-export function saveLocalByokChats(store: LocalChatStore): void {
-  try {
-    localStorage.setItem(LOCAL_CHAT_STORE_KEY, JSON.stringify(store))
-  } catch {
-    // Ignore quota errors
-  }
-}
-
-async function req<T>(base: string, path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {}
-  if (init?.body !== undefined && !(init.body instanceof FormData)) {
-    headers['Content-Type'] = 'application/json'
-  }
-  const res = await fetch(`${base.replace(/\/+$/, '')}${path}`, {
-    ...init,
-    headers: { ...headers, ...(init?.headers || {}) },
-  })
-  if (!res.ok) {
-    const txt = await res.text().catch(() => res.statusText)
-    throw new Error(txt || `HTTP ${res.status}`)
-  }
-  return (await res.json()) as T
-}
-
-export const agentApi = {
-  health: (base: string) => req<AgentHealth>(base, '/api/health'),
-  listSessions: (base: string) => req<{ sessions: AgentSession[] }>(base, '/api/sessions'),
-  createSession: (
-    base: string,
-    payload: { title?: string; subject?: string; mode?: AgentMode },
-  ) => req<AgentSession>(base, '/api/sessions', { method: 'POST', body: JSON.stringify(payload) }),
-  deleteSession: (base: string, id: string) =>
-    req<{ ok: boolean }>(base, `/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  getMessages: (base: string, sessionId: string) =>
-    req<{ messages: AgentMessage[] }>(
-      base,
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-    ),
-  listModels: (base: string) => req<{ models: AgentModelEntry[] }>(base, '/api/models'),
 }
 
 export interface AgentStreamCallbacks {
@@ -240,80 +125,6 @@ export interface AgentStreamCallbacks {
   onToken?: (d: { text: string }) => void
   onDone?: (d: { messageId: string; fullText: string; modelUsed: string }) => void
   onError?: (msg: string) => void
-}
-
-export async function streamQuickStartAgent(
-  base: string,
-  payload: {
-    sessionId: string
-    message: string
-    mode: AgentMode
-    modelOverride: string
-    subject: string
-    docIds: string[]
-  },
-  callbacks: AgentStreamCallbacks,
-  signal?: AbortSignal,
-): Promise<void> {
-  const res = await fetch(`${base.replace(/\/+$/, '')}/api/agent/chat/stream`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  })
-  if (!res.ok || !res.body) {
-    const txt = await res.text().catch(() => res.statusText)
-    throw new Error(txt || `HTTP ${res.status}`)
-  }
-
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder('utf-8')
-  let buffer = ''
-  let streamCompleted = false
-
-  const dispatch = (block: string) => {
-    let evt = 'message'
-    const lines: string[] = []
-    for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith('event:')) evt = line.slice(6).trim()
-      else if (line.startsWith('data:')) lines.push(line.slice(5).trim())
-    }
-    if (!lines.length) return
-    try {
-      const parsed = JSON.parse(lines.join('\n'))
-      if (evt === 'route') callbacks.onRoute?.(parsed)
-      else if (evt === 'step') callbacks.onStep?.(parsed)
-      else if (evt === 'tool_call') callbacks.onToolCall?.(parsed)
-      else if (evt === 'tool_result') callbacks.onToolResult?.(parsed)
-      else if (evt === 'token') callbacks.onToken?.(parsed)
-      else if (evt === 'done') {
-        streamCompleted = true
-        callbacks.onDone?.(parsed)
-      } else if (evt === 'error') {
-        streamCompleted = true
-        callbacks.onError?.(parsed.message || 'Unknown error')
-      }
-    } catch {
-      // Ignore partial malformed frames
-    }
-  }
-
-  try {
-    while (!streamCompleted) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const parts = buffer.split(/\r?\n\r?\n/)
-      buffer = parts.pop() || ''
-      for (const p of parts) {
-        if (p.trim()) dispatch(p)
-        if (streamCompleted) break
-      }
-    }
-    if (!streamCompleted && buffer.trim()) dispatch(buffer)
-  } finally {
-    await reader.cancel().catch(() => undefined)
-  }
 }
 
 const UNIFIED_ADAPTIVE_SYSTEM_PROMPT =
@@ -336,6 +147,7 @@ type ChatWireMessage =
   | {
       role: 'assistant'
       content: string | null
+      reasoning_content?: string
       tool_calls?: Array<{
         id: string
         type: 'function'
@@ -383,7 +195,7 @@ export async function streamAgentWithTools(options: {
     ? `${UNIFIED_ADAPTIVE_SYSTEM_PROMPT}\n\n${adaptiveContext}`
     : UNIFIED_ADAPTIVE_SYSTEM_PROMPT
 
-  const endpoint = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const endpoint = `${normalizeLlmBaseUrl(cfg.baseUrl)}/chat/completions`
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (cfg.apiKey.trim()) headers.Authorization = `Bearer ${cfg.apiKey.trim()}`
 
@@ -393,36 +205,49 @@ export async function streamAgentWithTools(options: {
   ]
 
   let accumulatedAnswer = ''
+  let omitTemperature = false
 
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
     const isLastAllowedStep = step === maxSteps - 1
-    const bodyObj: Record<string, unknown> = {
-      model: cfg.model,
-      stream: true,
-      temperature: 0.4,
-      messages: wireMessages,
-    }
-    if (!isLastAllowedStep) {
-      bodyObj.tools = tools
-      bodyObj.tool_choice = 'auto'
+    const buildBody = (withTemp: boolean): Record<string, unknown> => {
+      const bodyObj: Record<string, unknown> = {
+        model: cfg.model.trim(),
+        stream: true,
+        messages: wireMessages,
+      }
+      if (withTemp) bodyObj.temperature = 0.4
+      if (!isLastAllowedStep) {
+        bodyObj.tools = tools
+        bodyObj.tool_choice = 'auto'
+      }
+      return bodyObj
     }
 
-    const res = await fetch(endpoint, {
+    let res = await llmFetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify(bodyObj),
+      body: JSON.stringify(buildBody(!omitTemperature)),
       signal,
     })
 
-    // Graceful fallback if provider/model does not support function calling on step 0
-    if ((res.status === 400 || res.status === 422) && step === 0) {
+    // Graceful compatibility fallback for reasoning models that reject custom `temperature` or `tools`
+    if (res.status === 400 || res.status === 422) {
       const errTxt = await res.text().catch(() => '')
-      if (/tool|function|unsupported|not support/i.test(errTxt)) {
+      if (!omitTemperature && /temperature/i.test(errTxt)) {
+        omitTemperature = true
+        res = await llmFetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(buildBody(false)),
+          signal,
+        })
+      } else if (step === 0 && /tool|function|unsupported|not support/i.test(errTxt)) {
         return streamByokCloudChat(cfg, history, adaptiveContext, callbacks, signal)
+      } else {
+        throw new Error(`API 请求失败 (${res.status}): ${errTxt.slice(0, 180)}`)
       }
-      throw new Error(`API 请求失败 (${res.status}): ${errTxt.slice(0, 180)}`)
     }
 
     if (!res.ok || !res.body) {
@@ -434,6 +259,7 @@ export async function streamAgentWithTools(options: {
     const decoder = new TextDecoder('utf-8')
     let buffer = ''
     let stepText = ''
+    let stepReasoning = ''
     let announcedReasoning = false
     let doneReached = false
     const toolMap = new Map<number, ToolCallAccum>()
@@ -459,9 +285,12 @@ export async function streamAgentWithTools(options: {
             const delta = pkt?.choices?.[0]?.delta
             if (!delta) continue
 
-            if (delta.reasoning_content && !announcedReasoning) {
-              announcedReasoning = true
-              callbacks.onStep?.({ id: `reasoning-${step}`, title: '思考中', status: 'running' })
+            if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+              stepReasoning += delta.reasoning_content
+              if (!announcedReasoning) {
+                announcedReasoning = true
+                callbacks.onStep?.({ id: `reasoning-${step}`, title: '思考中', status: 'running' })
+              }
             }
 
             if (typeof delta.content === 'string' && delta.content) {
@@ -514,10 +343,11 @@ export async function streamAgentWithTools(options: {
       break
     }
 
-    // Record assistant tool_calls turn in wire history
+    // Record assistant tool_calls turn in wire history (preserve reasoning_content for DeepSeek V4 thinking mode)
     wireMessages.push({
       role: 'assistant',
       content: stepText || null,
+      ...(stepReasoning ? { reasoning_content: stepReasoning } : {}),
       tool_calls: calledTools.map((tc) => ({
         id: tc.id,
         type: 'function',
@@ -589,24 +419,41 @@ export async function streamByokCloudChat(
     ? `${UNIFIED_ADAPTIVE_SYSTEM_PROMPT}\n\n【学生当前学习画像与上下文（仅作自适应参考，勿机械复述）】\n${adaptiveContext}`
     : UNIFIED_ADAPTIVE_SYSTEM_PROMPT
 
-  const endpoint = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const endpoint = `${normalizeLlmBaseUrl(cfg.baseUrl)}/chat/completions`
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (cfg.apiKey.trim()) headers.Authorization = `Bearer ${cfg.apiKey.trim()}`
 
-  const res = await fetch(endpoint, {
+  let res = await llmFetch(endpoint, {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      model: cfg.model,
+      model: cfg.model.trim(),
       stream: true,
       temperature: 0.4,
       messages: [{ role: 'system', content: systemContent }, ...history.slice(-12)],
     }),
     signal,
   })
+  if (res.status === 400) {
+    const errTxt = await res.text().catch(() => '')
+    if (/temperature/i.test(errTxt)) {
+      res = await llmFetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: cfg.model.trim(),
+          stream: true,
+          messages: [{ role: 'system', content: systemContent }, ...history.slice(-12)],
+        }),
+        signal,
+      })
+    } else {
+      throw new Error(`API 请求失败 (${res.status}): ${errTxt.slice(0, 180)}`)
+    }
+  }
   if (!res.ok || !res.body) {
     const txt = await res.text().catch(() => res.statusText)
-    throw new Error(`云端 API 请求失败 (${res.status}): ${txt.slice(0, 180)}`)
+    throw new Error(`API 请求失败 (${res.status}): ${txt.slice(0, 180)}`)
   }
 
   const reader = res.body.getReader()
@@ -674,11 +521,11 @@ export async function compressCourseMapWithAi(
   if (!cfg.apiKey.trim() && !/localhost|127\.0\.0\.1/i.test(cfg.baseUrl)) {
     throw new Error('请先在「设置」中填入云端模型 API Key，才能使用 AI 深度压缩课程大纲')
   }
-  const endpoint = `${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const endpoint = `${normalizeLlmBaseUrl(cfg.baseUrl)}/chat/completions`
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (cfg.apiKey.trim()) headers.Authorization = `Bearer ${cfg.apiKey.trim()}`
 
-  const res = await fetch(endpoint, {
+  const res = await llmFetch(endpoint, {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -716,7 +563,7 @@ export async function compactConversationWithAi(
   focus?: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const endpoint = `${cfg.baseUrl.trim().replace(/\/+$/, '')}/chat/completions`
+  const endpoint = `${normalizeLlmBaseUrl(cfg.baseUrl)}/chat/completions`
   const apiKey = cfg.apiKey.trim()
   if (!apiKey && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(endpoint)) {
     throw new Error('请先在「设置」中填写 API Key')
@@ -726,7 +573,7 @@ export async function compactConversationWithAi(
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`
 
   const transcript = messages.map(({ role, content }) => ({ role, content }))
-  const res = await fetch(endpoint, {
+  const res = await llmFetch(endpoint, {
     method: 'POST',
     headers,
     signal,

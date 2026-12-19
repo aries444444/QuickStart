@@ -195,9 +195,10 @@ async function* httpMessages(response) {
 class HttpTransport {
   controller = new AbortController()
 
-  constructor({ url, headers }) {
+  constructor({ url, headers }, fetchImpl = fetch) {
     this.url = new URL(url)
     if (!['http:', 'https:'].includes(this.url.protocol)) throw new Error('Expected an HTTP(S) URL')
+    this.fetchImpl = typeof fetchImpl === 'function' ? fetchImpl : fetch
     this.headers = new Headers(headers)
     this.headers.delete('Mcp-Session-Id')
     this.headers.set('Content-Type', 'application/json')
@@ -205,7 +206,7 @@ class HttpTransport {
   }
 
   async send(message, signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(TIMEOUT)])) {
-    const response = await fetch(this.url, {
+    const response = await this.fetchImpl(this.url.toString(), {
       method: 'POST',
       headers: this.headers,
       redirect: 'error',
@@ -240,7 +241,7 @@ class HttpTransport {
     if (this.headers.has('Mcp-Session-Id')) {
       // Explicit session termination is optional on the server (HTTP 405).
       try {
-        const response = await fetch(this.url, {
+        const response = await this.fetchImpl(this.url.toString(), {
           method: 'DELETE', headers: this.headers, redirect: 'error', signal: AbortSignal.timeout(1500),
         })
         await response.body?.cancel()
@@ -255,10 +256,11 @@ class Server {
   nextId = 1
   closing = new Set()
 
-  constructor(config, prefix, log) {
+  constructor(config, prefix, log, fetchImpl = fetch) {
     this.config = config
     this.prefix = prefix
     this.log = log
+    this.fetchImpl = fetchImpl
     this.status = config.enabled ? 'idle' : 'disabled'
   }
 
@@ -305,7 +307,7 @@ class Server {
         response = await this.transport.request(init, Math.max(1, deadline - Date.now()))
       }
     } else if (this.config.transport === 'http') {
-      this.transport = new HttpTransport(this.config)
+      this.transport = new HttpTransport(this.config, this.fetchImpl)
       response = await this.transport.request(init)
     } else {
       throw new Error('Unsupported MCP transport')
@@ -405,10 +407,12 @@ export class McpClientManager {
   #file
   #servers = []
   #log
+  #fetchImpl
   #draining
 
-  constructor({ userDataDir, log = () => {} }) {
+  constructor({ userDataDir, log = () => {}, fetchImpl = fetch }) {
     this.#file = path.join(userDataDir, 'mcp-servers.json')
+    this.#fetchImpl = typeof fetchImpl === 'function' ? fetchImpl : fetch
     this.#log = async message => {
       try { await log(message) } catch { /* Logging must not break server isolation. */ }
     }
@@ -427,7 +431,7 @@ export class McpClientManager {
       let safeId = base
       for (let n = 2; used.has(safeId); n++) safeId = `${base}-${n}`
       used.add(safeId)
-      return new Server(config, `mcp__${safeId}__`, this.#log)
+      return new Server(config, `mcp__${safeId}__`, this.#log, this.#fetchImpl)
     })
   }
 

@@ -1,4 +1,5 @@
 import type { AppSettings, OcrLanguage } from '../types'
+import { llmFetch, normalizeLlmBaseUrl } from './llmFetch'
 import { reconstructLineWithScripts, type BoxToken } from './scriptGeometry'
 
 export interface OcrProgress {
@@ -213,10 +214,10 @@ export async function runVisionApiOcr(
 
   onProgress?.({ status: '正在发送页面至多模态模型识别公式与文本...', progress: 30 })
 
-  const baseUrl = settings.aiApiBaseUrl.replace(/\/+$/, '') || 'https://api.openai.com/v1'
-  const model = settings.aiModel.trim() || 'gpt-4o-mini'
+  const baseUrl = normalizeLlmBaseUrl(settings.aiApiBaseUrl) || 'https://api.openai.com/v1'
+  const model = settings.aiModel.trim() || 'gpt-5.4-mini'
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await llmFetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

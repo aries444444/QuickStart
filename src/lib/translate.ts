@@ -1,5 +1,6 @@
 import { translateViaBackend } from '../api/client'
 import type { AppSettings, BackendHealth, CourseDiscipline, GlossaryEntry } from '../types'
+import { llmFetch, normalizeLlmBaseUrl } from './llmFetch'
 import {
   getDisciplineMeta,
   matchGlossaryTerms,
@@ -50,7 +51,7 @@ async function fetchWithTimeout(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await fetch(url, { ...init, signal: controller.signal })
+    return await llmFetch(url, { ...init, signal: controller.signal })
   } finally {
     clearTimeout(timer)
   }
@@ -133,8 +134,8 @@ async function translateViaOpenAICompatible(
     throw new Error('请先在「设置 → 翻译与 OCR」填写 API Key，或切换到免费 / 本地翻译通道')
   }
 
-  const baseUrl = settings.aiApiBaseUrl.replace(/\/+$/, '') || 'https://api.openai.com/v1'
-  const model = settings.aiModel.trim() || 'gpt-4o-mini'
+  const baseUrl = normalizeLlmBaseUrl(settings.aiApiBaseUrl) || 'https://api.openai.com/v1'
+  const model = settings.aiModel.trim() || 'gpt-5.4-mini'
   const targetName = settings.targetLang === 'en' ? 'English' : '简体中文'
   const discMeta = getDisciplineMeta(discipline)
 
@@ -147,9 +148,11 @@ async function translateViaOpenAICompatible(
 
   const systemPrompt = `You are a precise academic translator specializing in ${discMeta.promptHint}. Translate accurately into ${targetName}. Preserve LaTeX formulas ($...$, $$...$$), mathematical symbols, and variable names intact.${glossaryBlock}\nOutput only the translation.`
 
-  const response = await fetchWithTimeout(
-    `${baseUrl}/chat/completions`,
-    {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  let response: Response
+  try {
+    response = await llmFetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -163,9 +166,11 @@ async function translateViaOpenAICompatible(
           { role: 'user', content: text },
         ],
       }),
-    },
-    12000,
-  )
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timer)
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => response.statusText)

@@ -138,6 +138,7 @@ export interface StudentAgentDockProps {
   annotationsMap: Record<string, DocumentAnnotation[]>
   activeDoc?: DocumentItem | null
   qsSettings: AppSettings
+  onSyncApiSettings?: (cfg: ByokConfig) => void
   onSaveToNewNote?: (payload: { title: string; content: string; folderId: string }) => void
   onSaveToPageAnnotation?: (payload: {
     docId: string
@@ -162,6 +163,7 @@ export function StudentAgentDock({
   annotationsMap,
   activeDoc,
   qsSettings,
+  onSyncApiSettings,
   onSaveToNewNote,
   onSaveToPageAnnotation,
   onJumpToPage,
@@ -295,7 +297,26 @@ export function StudentAgentDock({
     [activeFolder, documents, notes, annotationsMap, telemetryTick],
   )
 
-  // Inherit QuickStart global AI settings whenever user updates them and hasn't set a custom dock key
+  // Keep AI Tutor API config synchronized whenever user edits「系统设置 → 翻译与 OCR」
+  useEffect(() => {
+    const onApiUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<Partial<ByokConfig>>).detail
+      if (!detail) return
+      setByok((prev) => {
+        const next: ByokConfig = {
+          baseUrl: detail.baseUrl !== undefined ? detail.baseUrl : prev.baseUrl,
+          model: detail.model !== undefined ? detail.model : prev.model,
+          apiKey: detail.apiKey !== undefined ? detail.apiKey : prev.apiKey,
+        }
+        saveByokConfig(next)
+        return next
+      })
+    }
+    window.addEventListener('qs-api-config-updated', onApiUpdated)
+    return () => window.removeEventListener('qs-api-config-updated', onApiUpdated)
+  }, [])
+
+  // Inherit QuickStart global AI settings on mount if dock has no key yet
   useEffect(() => {
     setByok((prev) => {
       if (prev.apiKey.trim()) return prev
@@ -2078,6 +2099,7 @@ export function StudentAgentDock({
                 onClick={() => {
                   const saved = saveByokConfig(byok)
                   setByok(saved)
+                  onSyncApiSettings?.(saved)
                   onNotify?.('已保存', 'success')
                 }}
                 className="rounded-md bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-950 hover:bg-white transition-colors"
@@ -2090,7 +2112,12 @@ export function StudentAgentDock({
               baseUrl={byok.baseUrl}
               model={byok.model}
               apiKey={byok.apiKey}
-              onChange={(patch) => setByok((p) => ({ ...p, ...patch }))}
+              onChange={(patch) => {
+                const next = { ...byok, ...patch }
+                setByok(next)
+                saveByokConfig(next)
+                onSyncApiSettings?.(next)
+              }}
             />
           </div>
 

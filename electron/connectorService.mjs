@@ -4,6 +4,18 @@ import path from 'node:path'
 const FETCH_TIMEOUT_MS = 12_000
 const MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024 // 15 MB safety cap for Skill Pack zips
 
+let activeFetch = (...args) => fetch(...args)
+
+/**
+ * Allows Electron main process to inject `net.fetch` so external downloads & research
+ * connectors automatically inherit Windows/macOS system proxy, VPN, and OS certificates.
+ */
+export function setConnectorFetch(fetchFn) {
+  if (typeof fetchFn === 'function') {
+    activeFetch = fetchFn
+  }
+}
+
 function assertSafeHttpUrl(rawUrl, allowLocalhostOnly = false) {
   let parsed
   try {
@@ -31,7 +43,7 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await fetch(url, {
+    return await activeFetch(url, {
       ...init,
       signal: controller.signal,
       headers: {

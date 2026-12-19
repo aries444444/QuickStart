@@ -86,12 +86,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadDir: '',
   rememberReadingState: true,
   backendUrl: 'http://localhost:8000',
-  preferBackend: true,
+  preferBackend: false,
   translationProvider: 'free-google',
   targetLang: 'zh-CN',
-  aiApiBaseUrl: 'https://api.openai.com/v1',
+  aiApiBaseUrl: 'https://api.deepseek.com/v1',
   aiApiKey: '',
-  aiModel: 'gpt-5.4-mini',
+  aiModel: 'deepseek-flash',
   ocrLanguage: 'eng+chi_sim',
 }
 
