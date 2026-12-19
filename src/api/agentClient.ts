@@ -322,7 +322,8 @@ const UNIFIED_ADAPTIVE_SYSTEM_PROMPT =
   '2) 你拥有自主调用工作区工具与 MCP 工具的能力：涉及课程概念、定理、例题或跨页引用时，主动调用 search_course / read_document_page / read_course_notes 查证原文，不要编造未查证的教材原话；\n' +
   '3) 引用课程文档某一页时，统一写成 `[文档标题 · P页码]`（例如 `[Lecture 5 · P12]`），方便学生一键点击跳转定位；\n' +
   '4) 仅当对话中明确暴露重要易错点、扎实掌握项或讲解偏好时，才偶尔调用 save_learner_memory 记录一条简短记忆；\n' +
-  '5) 所有数学与理工公式统一使用标准 LaTeX（$...$ / $$...$$），表达干净克制。'
+  '5) 当用户询问 QuickStart 软件自身的使用方法、功能位置、快捷键、斜杠指令、设置项、扩展包、连接器或数据存储问题时，先调用 lookup_quickstart_guide 查阅内置使用手册再如实回答，不要凭空猜测菜单名称；\n' +
+  '6) 所有数学与理工公式统一使用标准 LaTeX（$...$ / $$...$$），表达干净克制。'
 
 interface ToolCallAccum {
   id: string

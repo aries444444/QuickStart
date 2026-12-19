@@ -20,6 +20,7 @@ import { getDesktopBridge } from './export'
 import { upsertLearnerMemory, type MemoryCategory } from './learnerMemory'
 import { formatMathVerifyResult, verifyMathOperation, type MathVerifyInput } from './mathVerifier'
 import { extractNativeTextFromPage, loadPdfFromUrl } from './pdf'
+import { lookupQuickStartGuide } from './quickstartGuideSkill'
 import { listInstalledSkillPacks, retrieveSkillPackContext } from './skillPacks'
 import type { CourseFolder, CourseNote, DocumentAnnotation, DocumentItem } from '../types'
 
@@ -160,6 +161,24 @@ const BUILTIN_TOOLS: OpenAiToolDefinition[] = [
           },
         },
         required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lookup_quickstart_guide',
+      description:
+        '查阅 QuickStart 软件自身的内置使用手册（Native Skill）。当用户询问本软件怎么使用、功能入口或设置项在哪、快捷键、斜杠指令、划词翻译与模型 API、格式转 PDF、公式输入、教材扩展包、开放连接器（公式验算/arXiv/Wikipedia/Obsidian/Anki）、MCP、学习热力图或数据保存与升级问题时调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          topic: {
+            type: 'string',
+            description:
+              '可选。留空或传 "toc" 查看手册目录；传入问题关键词或章节 id（overview / library / reading_convert / translation_speech / annotations_notes / agent_memory / skills_connectors / heatmap_settings）查阅详细说明。',
+          },
+        },
       },
     },
   },
@@ -422,6 +441,7 @@ export function getFriendlyToolTitle(name: string, args?: Record<string, unknown
   }
   if (name === 'read_course_notes') return '查看课程笔记'
   if (name === 'search_discipline_reference') return '查阅学科参考文档'
+  if (name === 'lookup_quickstart_guide') return '查阅 QuickStart 手册'
   if (name === 'search_skill_packs') return '查阅教材扩展包'
   if (name === 'verify_math_calculation') return '本地数学验算'
   if (name === 'search_arxiv_papers') return '检索 arXiv 论文'
@@ -797,6 +817,16 @@ export async function executeAgentTool(
         ok: true,
         summary: `已添加到牌组 ${res.deckName}`,
         content: `已推送卡片至本机 Anki 牌组「${res.deckName}」（noteId=${res.noteId}）。`,
+      }
+    }
+
+    case 'lookup_quickstart_guide': {
+      const topic = typeof args.topic === 'string' ? args.topic : ''
+      const res = lookupQuickStartGuide(topic)
+      return {
+        ok: true,
+        summary: res.summary,
+        content: res.content,
       }
     }
 
