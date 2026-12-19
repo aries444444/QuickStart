@@ -113,7 +113,8 @@ import {
   saveCourseMap,
 } from '../lib/learnerTelemetry'
 import { AiModelConfigFields } from './AiModelConfigFields'
-import { renderMarkdownWithMath } from '../lib/markdownMath'
+import { hasMathExpression, renderMarkdownWithMath } from '../lib/markdownMath'
+import { normalizeTextForAgentUnderstanding } from '../lib/mathNormalize'
 import { getDocumentReadingState } from '../lib/storage'
 import type {
   AppSettings,
@@ -421,11 +422,11 @@ export function StudentAgentDock({
         .slice(0, 3)
       const pick = pageOrder.length ? pageOrder : fallbackOrder
       const joined = pick
-        .map((p) => `[P${p}] ${(activeDoc.extractedPages?.[p] || '').slice(0, 480)}`)
+        .map((p) => `[P${p}] ${normalizeTextForAgentUnderstanding(activeDoc.extractedPages?.[p] || '').slice(0, 480)}`)
         .join('\n')
       if (joined.trim()) return joined.slice(0, 1400)
     }
-    if (activeDoc.rawText) return activeDoc.rawText.slice(0, 1400)
+    if (activeDoc.rawText) return normalizeTextForAgentUnderstanding(activeDoc.rawText).slice(0, 1400)
     return ''
   }, [activeDoc, currentReadingPage])
 
@@ -1360,11 +1361,21 @@ export function StudentAgentDock({
                   )
                 }
                 if (msg.role === 'user') {
+                  const renderUserMath = hasMathExpression(msg.content)
                   return (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[88%] rounded-2xl bg-zinc-800/90 px-3.5 py-2 text-[13px] leading-relaxed text-zinc-100 whitespace-pre-wrap">
-                        {msg.content}
-                      </div>
+                      {renderUserMath ? (
+                        <div
+                          className="qs-markdown-preview max-w-[88%] rounded-2xl bg-zinc-800/90 px-3.5 py-2 text-[13px] leading-relaxed text-zinc-100 break-words"
+                          dangerouslySetInnerHTML={{
+                            __html: renderMarkdownWithMath(msg.content),
+                          }}
+                        />
+                      ) : (
+                        <div className="max-w-[88%] rounded-2xl bg-zinc-800/90 px-3.5 py-2 text-[13px] leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
+                          {msg.content}
+                        </div>
+                      )}
                     </div>
                   )
                 }

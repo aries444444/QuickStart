@@ -166,6 +166,135 @@
   padding: 0.15rem 0;
 }
 
+/* AI Tutor & Compact Markdown + KaTeX Preview (ChatGPT / Antigravity quality) */
+.qs-markdown-preview {
+  line-height: 1.72;
+}
+.qs-markdown-preview > *:first-child {
+  margin-top: 0;
+}
+.qs-markdown-preview > *:last-child {
+  margin-bottom: 0;
+}
+.qs-markdown-preview p {
+  margin: 0.45rem 0;
+}
+.qs-markdown-preview strong {
+  font-weight: 600;
+  color: #f4f4f5;
+}
+.qs-markdown-preview h1 {
+  font-size: 1.08rem;
+  font-weight: 650;
+  color: #fafafa;
+  margin: 0.9rem 0 0.45rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid rgba(63, 63, 70, 0.7);
+}
+.qs-markdown-preview h2 {
+  font-size: 0.98rem;
+  font-weight: 650;
+  color: #f4f4f5;
+  margin: 0.85rem 0 0.35rem;
+}
+.qs-markdown-preview h3,
+.qs-markdown-preview h4 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #e4e4e7;
+  margin: 0.7rem 0 0.3rem;
+}
+.qs-markdown-preview ul,
+.qs-markdown-preview ol {
+  padding-left: 1.35rem;
+  margin: 0.45rem 0;
+}
+.qs-markdown-preview ul {
+  list-style-type: disc;
+}
+.qs-markdown-preview ol {
+  list-style-type: decimal;
+}
+.qs-markdown-preview li {
+  margin: 0.22rem 0;
+}
+.qs-markdown-preview li > p {
+  margin: 0.15rem 0;
+}
+.qs-markdown-preview blockquote {
+  border-left: 3px solid rgba(113, 113, 122, 0.65);
+  background: rgba(39, 39, 42, 0.4);
+  color: #d4d4d8;
+  margin: 0.55rem 0;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0 0.45rem 0.45rem 0;
+}
+.qs-markdown-preview code {
+  background: rgba(39, 39, 42, 0.85);
+  border: 1px solid rgba(82, 82, 91, 0.45);
+  border-radius: 0.32rem;
+  padding: 0.06rem 0.32rem;
+  font-size: 0.86em;
+  color: #93c5fd;
+}
+.qs-markdown-preview pre {
+  background: #090b10;
+  border: 1px solid rgba(63, 63, 70, 0.75);
+  border-radius: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  margin: 0.6rem 0;
+  overflow-x: auto;
+}
+.qs-markdown-preview pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 0.84em;
+  color: #e4e4e7;
+}
+.qs-markdown-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6rem 0;
+  font-size: 0.86em;
+  display: block;
+  overflow-x: auto;
+}
+.qs-markdown-preview th,
+.qs-markdown-preview td {
+  border: 1px solid rgba(63, 63, 70, 0.8);
+  padding: 0.38rem 0.6rem;
+  text-align: left;
+}
+.qs-markdown-preview th {
+  background: rgba(39, 39, 42, 0.75);
+  font-weight: 600;
+  color: #f4f4f5;
+}
+.qs-markdown-preview hr {
+  border-color: rgba(63, 63, 70, 0.75);
+  margin: 0.75rem 0;
+}
+.qs-markdown-preview a {
+  color: #60a5fa;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.qs-math-block {
+  margin: 0.6rem 0;
+  padding: 0.25rem 0.2rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+.qs-math-block .katex-display {
+  margin: 0;
+  padding: 0.15rem 0;
+}
+.qs-math-inline .katex {
+  font-size: 1.04em;
+}
+
 /* Dark Minimalist MathLive Visual Equation Box */
 .qs-mathfield {
   display: block;
@@ -557,6 +686,12 @@ html[data-theme="light"] .qs-prose,
 html[data-theme="light"] .qs-prose h1,
 html[data-theme="light"] .qs-prose h2,
 html[data-theme="light"] .qs-prose h3,
+html[data-theme="light"] .qs-markdown-preview,
+html[data-theme="light"] .qs-markdown-preview strong,
+html[data-theme="light"] .qs-markdown-preview h1,
+html[data-theme="light"] .qs-markdown-preview h2,
+html[data-theme="light"] .qs-markdown-preview h3,
+html[data-theme="light"] .qs-markdown-preview h4,
 html[data-theme="light"] .qs-rich-prosemirror,
 html[data-theme="light"] .qs-rich-prosemirror h1,
 html[data-theme="light"] .qs-rich-prosemirror h2,
@@ -565,28 +700,43 @@ html[data-theme="light"] .qs-mathfield {
   color: #09090b;
 }
 html[data-theme="light"] .qs-prose code,
+html[data-theme="light"] .qs-markdown-preview code,
 html[data-theme="light"] .qs-rich-prosemirror code {
   background: #f4f4f5;
   border-color: #e4e4e7;
   color: #1d4ed8;
 }
 html[data-theme="light"] .qs-prose pre,
+html[data-theme="light"] .qs-markdown-preview pre,
 html[data-theme="light"] .qs-rich-prosemirror pre {
   background: #f4f4f5;
   border-color: #e4e4e7;
 }
 html[data-theme="light"] .qs-prose pre code,
+html[data-theme="light"] .qs-markdown-preview pre code,
 html[data-theme="light"] .qs-rich-prosemirror pre code {
   color: #18181b;
 }
 html[data-theme="light"] .qs-prose blockquote,
+html[data-theme="light"] .qs-markdown-preview blockquote,
 html[data-theme="light"] .qs-rich-prosemirror blockquote {
   background: #f4f4f5;
+  border-left-color: #a1a1aa;
   color: #3f3f46;
 }
-html[data-theme="light"] .qs-prose th {
+html[data-theme="light"] .qs-prose th,
+html[data-theme="light"] .qs-markdown-preview th {
   background: #f4f4f5;
   color: #09090b;
+}
+html[data-theme="light"] .qs-markdown-preview th,
+html[data-theme="light"] .qs-markdown-preview td,
+html[data-theme="light"] .qs-markdown-preview hr,
+html[data-theme="light"] .qs-markdown-preview h1 {
+  border-color: #e4e4e7;
+}
+html[data-theme="light"] .qs-markdown-preview a {
+  color: #1d4ed8;
 }
 html[data-theme="light"] ::-webkit-scrollbar-thumb {
   background: rgba(113, 113, 122, 0.28);

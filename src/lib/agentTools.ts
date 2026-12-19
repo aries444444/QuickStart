@@ -18,6 +18,7 @@ import { retrieveCourseContextHybrid } from './courseRag'
 import { retrieveDisciplineReferences } from './disciplinePacks'
 import { getDesktopBridge } from './export'
 import { upsertLearnerMemory, type MemoryCategory } from './learnerMemory'
+import { normalizeTextForAgentUnderstanding } from './mathNormalize'
 import { formatMathVerifyResult, verifyMathOperation, type MathVerifyInput } from './mathVerifier'
 import { extractNativeTextFromPage, loadPdfFromUrl } from './pdf'
 import { lookupQuickStartGuide } from './quickstartGuideSkill'
@@ -620,14 +621,20 @@ export async function executeAgentTool(
         pageText = doc.rawText.slice(0, 2200)
       }
 
+      const cleanPageText = normalizeTextForAgentUnderstanding(pageText)
       const pageAnns = (runtime.annotationsMap[doc.id] ?? []).filter(
         (a) => a.pageNumber === pageNum,
       )
       const annText = pageAnns.length
-        ? `\n\n【该页学生批注】\n${pageAnns.map((a) => `- 「${a.quote}」→ ${a.comment}`).join('\n')}`
+        ? `\n\n【该页学生批注】\n${pageAnns
+            .map(
+              (a) =>
+                `- 「${normalizeTextForAgentUnderstanding(a.quote)}」→ ${normalizeTextForAgentUnderstanding(a.comment)}`,
+            )
+            .join('\n')}`
         : ''
 
-      if (!pageText && !annText) {
+      if (!cleanPageText && !annText) {
         return {
           ok: true,
           summary: `${doc.title} · P${pageNum} 暂无文本`,
@@ -638,7 +645,7 @@ export async function executeAgentTool(
       return {
         ok: true,
         summary: `${doc.title} · P${pageNum}`,
-        content: `出处：[${doc.title} · P${pageNum}]\n${pageText.slice(0, 2400)}${annText}`,
+        content: `出处：[${doc.title} · P${pageNum}]\n${cleanPageText.slice(0, 2400)}${annText}`,
         citations: [{ docId: doc.id, pageNumber: pageNum, label: `${doc.title} · P${pageNum}` }],
       }
     }
@@ -654,7 +661,10 @@ export async function executeAgentTool(
           summary: `读取 ${courseNotes.length} 篇笔记概览`,
           content: courseNotes
             .slice(0, 8)
-            .map((n) => `### ${n.title}\n${n.content.slice(0, 360)}`)
+            .map(
+              (n) =>
+                `### ${n.title}\n${normalizeTextForAgentUnderstanding(n.content).slice(0, 360)}`,
+            )
             .join('\n\n'),
         }
       }
@@ -663,7 +673,7 @@ export async function executeAgentTool(
       return {
         ok: true,
         summary: `笔记 · ${matched.title}`,
-        content: `### 课程笔记：${matched.title}\n${matched.content.slice(0, 2600)}`,
+        content: `### 课程笔记：${matched.title}\n${normalizeTextForAgentUnderstanding(matched.content).slice(0, 2600)}`,
       }
     }
 

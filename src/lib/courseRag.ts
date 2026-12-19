@@ -9,6 +9,7 @@
  */
 
 import { getDesktopBridge } from './export'
+import { extractCanonicalMathTokens, normalizeTextForAgentUnderstanding } from './mathNormalize'
 import type { CourseNote, DocumentAnnotation, DocumentItem, GlossaryEntry } from '../types'
 
 export interface RagChunk {
@@ -197,7 +198,8 @@ export function expandBilingualQuery(query: string, glossary?: GlossaryEntry[]):
  * - Chinese character bigrams (primary) + unigrams (fallback for 1-char concepts like 秩/核/迹)
  */
 export function tokenizeForRag(input: string): string[] {
-  const text = (input || '').toLowerCase()
+  const normalized = normalizeTextForAgentUnderstanding(input || '')
+  const text = normalized.toLowerCase()
   const tokens: string[] = []
 
   // 1. ASCII words / numbers / math identifiers (e.g., eigenvalue, mth107, a_ij, r^n)
@@ -210,8 +212,12 @@ export function tokenizeForRag(input: string): string[] {
     if (!STOPWORDS.has(tok)) tokens.push(tok)
   }
 
-  // 2. Important Greek & math operators
-  const mathSymbols = text.match(/[α-ωΑ-ΩλμσΣΠ∫∂∇ℝℂℤℕ∈∉⊂⊆∪∩∀∃⊥∥⊗⊕≈≠≤≥∞]/g) ?? []
+  // 2. Canonical math & LaTeX symbol tokens (bridges `\lambda` <-> `λ`, `\nabla` <-> `∇`, `A^\top` <-> `Aᵀ`)
+  const canonicalMath = extractCanonicalMathTokens(normalized)
+  for (const symTok of canonicalMath) tokens.push(symTok)
+
+  // 2b. Direct Greek & math operators
+  const mathSymbols = normalized.match(/[α-ωΑ-ΩλμσΣΠ∫∂∇ℝℂℤℕℚ∈∉⊂⊆∪∩∀∃⊥∥⊗⊕≈≠≤≥∞]/g) ?? []
   for (const sym of mathSymbols) tokens.push(sym)
 
   // 3. Chinese contiguous spans -> bigrams (strong signal) + single math/concept chars
@@ -245,7 +251,10 @@ function buildFreqMap(tokens: string[]): Map<string, number> {
 }
 
 function splitIntoOverlappingChunks(raw: string): string[] {
-  const clean = raw.replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').trim()
+  const clean = normalizeTextForAgentUnderstanding(raw)
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim()
   if (!clean) return []
   if (clean.length <= CHUNK_TARGET_CHARS) return [clean]
 
