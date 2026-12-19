@@ -21,8 +21,10 @@
    - Users click "注释", select text, pick/change highlight colors, and write comments.
    - Highlights and comments are saved independently (`GET/PUT /api/annotations/:docId`) and **MUST NEVER mutate the source document file**.
 5. **De-AI-ified Minimalism & Release Cleanliness**:
+   - **Mandatory De-AI Pass on Every New Feature**: Before finishing any new feature, review every user-facing label, hint, placeholder, and doc line to strip AI-flavored wording, technical jargon (e.g., "Atom 接口", "自然神经音色", "智能引擎", "神经网络"), parenthetical feature hype, and redundant sub-captions in compact drawers. Use plain, human, understated Chinese.
+   - **No Middle-Dot (`·`) Spam**: Do not chain short UI phrases, status counts, or links with `·`; use normal Chinese commas, parentheses, or clean spacing instead (except actual math dot-product symbols or citation parsing compatibility).
+   - **Human Docs & Native Screenshots**: In README/docs, showcase real native-aspect-ratio (16:9) app screenshots instead of synthetic neon SVG banners; avoid emoji headers and uniform `- **加粗词**` bullet walls while keeping clear product showcase structure.
    - **Single-Entry Restraint**: Consolidate related settings/services into one clean entry; never split one service into duplicate panels or pile micro-widgets/badges/parenthetical marketing tags into small drawers.
-   - **Zero AI-Buzzword Copy**: Never surface AI-flavored or technical-marketing labels in user-facing UI (e.g., no "自然神经音色", "智能引擎", "神经网络", or parenthetical feature hype). Use plain, human, understated Chinese wording.
    - **No Internal Training Leakage**: Local model training code/weights stay strictly local (`student-agent/` ignored by Git) and must **never** surface in user-facing UI or public releases (no Loss charts, LoRA badges, GPU fine-tuning metrics, or internal model-training labels).
    - **Co-work Discipline**: Gemini and Codex collaborate on implementation and review to uphold minimalism and code quality.
 

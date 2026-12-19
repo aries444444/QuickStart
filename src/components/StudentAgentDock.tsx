@@ -2125,7 +2125,7 @@ export function StudentAgentDock({
                 {skillsOpen && (
                   <div className="space-y-2.5 pt-1">
                     <p className="text-[10.5px] leading-relaxed text-zinc-500">
-                      按学科安装公开教材精炼包，作为当前资料库之外的外部补充参考（优先级低于你的课程原件）。
+                      作为外部补充参考，课程原件始终优先。
                     </p>
 
                     <div className="flex items-center gap-1.5">
@@ -2372,14 +2372,14 @@ export function StudentAgentDock({
             {connectorsOpen && (
               <div className="space-y-2 pt-1 text-[11px]">
                 <p className="text-[10.5px] leading-relaxed text-zinc-500">
-                  仅连接纯本机开放工具与公开科研接口，不接入闭源账号体系。
+                  仅接入本机开放工具与公开科研接口。
                 </p>
 
                 {/* Math Verifier */}
                 <label className="flex cursor-pointer items-center justify-between rounded-lg bg-zinc-950/60 px-2.5 py-2">
                   <div>
-                    <div className="text-zinc-200">本地公式验算</div>
-                    <div className="text-[10px] text-zinc-500">矩阵、特征值、微积分本机精确核对</div>
+                    <div className="text-zinc-200">公式验算</div>
+                    <div className="text-[10px] text-zinc-500">矩阵与微积分本机核对</div>
                   </div>
                   <input
                     type="checkbox"
@@ -2399,8 +2399,8 @@ export function StudentAgentDock({
                 {/* arXiv */}
                 <label className="flex cursor-pointer items-center justify-between rounded-lg bg-zinc-950/60 px-2.5 py-2">
                   <div>
-                    <div className="text-zinc-200">arXiv 论文检索</div>
-                    <div className="text-[10px] text-zinc-500">公开 Atom 接口查论文摘要与链接</div>
+                    <div className="text-zinc-200">arXiv</div>
+                    <div className="text-[10px] text-zinc-500">查论文摘要与 PDF 链接</div>
                   </div>
                   <input
                     type="checkbox"
@@ -2417,8 +2417,8 @@ export function StudentAgentDock({
                 {/* Wikipedia */}
                 <label className="flex cursor-pointer items-center justify-between rounded-lg bg-zinc-950/60 px-2.5 py-2">
                   <div>
-                    <div className="text-zinc-200">Wikipedia 查证</div>
-                    <div className="text-[10px] text-zinc-500">公开词条摘要与出处链接</div>
+                    <div className="text-zinc-200">Wikipedia</div>
+                    <div className="text-[10px] text-zinc-500">查词条摘要与出处</div>
                   </div>
                   <input
                     type="checkbox"
@@ -2440,8 +2440,8 @@ export function StudentAgentDock({
                   <div className="rounded-lg bg-zinc-950/60 px-2.5 py-2 space-y-1.5">
                     <label className="flex cursor-pointer items-center justify-between">
                       <div>
-                        <div className="text-zinc-200">Obsidian 本地笔记库</div>
-                        <div className="text-[10px] text-zinc-500">读写本机 Markdown 文件夹</div>
+                        <div className="text-zinc-200">Obsidian</div>
+                        <div className="text-[10px] text-zinc-500">读写本地 Markdown 目录</div>
                       </div>
                       <input
                         type="checkbox"
@@ -2493,10 +2493,8 @@ export function StudentAgentDock({
                   <div className="rounded-lg bg-zinc-950/60 px-2.5 py-2 space-y-1.5">
                     <label className="flex cursor-pointer items-center justify-between">
                       <div>
-                        <div className="text-zinc-200">AnkiConnect（本机）</div>
-                        <div className="text-[10px] text-zinc-500">
-                          通过 127.0.0.1 推送记忆卡片到本机 Anki
-                        </div>
+                        <div className="text-zinc-200">Anki</div>
+                        <div className="text-[10px] text-zinc-500">推送记忆卡片到本机 Anki</div>
                       </div>
                       <input
                         type="checkbox"
