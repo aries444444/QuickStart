@@ -141,7 +141,7 @@ export function App() {
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => !hasSeenOnboarding())
   const [floatingPadOpen, setFloatingPadOpen] = useState(false)
   const [agentDockOpen, setAgentDockOpen] = useState(false)
-  const [agentDockPinned, setAgentDockPinned] = useState(false)
+  const [agentDockPinned, setAgentDockPinned] = useState(true)
 
   const toggleAgentDock = useCallback(() => {
     setAgentDockOpen((prev) => !prev)
@@ -1214,38 +1214,53 @@ export function App() {
   if (activeView.type === 'dashboard') {
     return (
       <>
-        <DashboardView
-          folders={folders}
-          documents={documents}
-          notes={courseNotes}
-          annotationsMap={annotationsMap}
-          onEnterModule={handleEnterModule}
-          onOpenFolderDirect={(folderId) => {
-            setActiveFolderId(folderId)
-            setActiveView({ type: 'library' })
-          }}
-        />
-        {agentDockOpen && (
-          <Suspense fallback={null}>
-            <StudentAgentDock
-              open={agentDockOpen}
-              pinned={false}
-              allowPin={false}
-              onTogglePin={() => setAgentDockPinned((p) => !p)}
-              onClose={() => setAgentDockOpen(false)}
-              activeFolder={currentActiveFolder}
+        <div className="flex min-h-screen min-w-0 bg-[#0c0e12]">
+          <div className="min-w-0 flex-1">
+            <DashboardView
+              folders={folders}
               documents={documents}
               notes={courseNotes}
               annotationsMap={annotationsMap}
-              activeDoc={null}
-              qsSettings={settings}
-              onSaveToNewNote={handleSaveAgentToNewNote}
-              onJumpToPage={handleJumpToDocPage}
-              onUpdateDocumentPages={handleUpdateDocumentPages}
-              onNotify={notify}
+              onEnterModule={handleEnterModule}
+              onOpenFolderDirect={(folderId) => {
+                setActiveFolderId(folderId)
+                setActiveView({ type: 'library' })
+              }}
             />
-          </Suspense>
-        )}
+          </div>
+          {agentDockOpen && (
+            <Suspense fallback={null}>
+              <StudentAgentDock
+                open={agentDockOpen}
+                pinned={true}
+                allowPin={false}
+                fullHeight
+                onTogglePin={() => setAgentDockPinned((p) => !p)}
+                onClose={() => setAgentDockOpen(false)}
+                activeFolder={currentActiveFolder}
+                documents={documents}
+                notes={courseNotes}
+                annotationsMap={annotationsMap}
+                activeDoc={null}
+                qsSettings={settings}
+                onSyncApiSettings={(cfg) => {
+                  const next: AppSettings = {
+                    ...settings,
+                    aiApiBaseUrl: cfg.baseUrl,
+                    aiModel: cfg.model,
+                    aiApiKey: cfg.apiKey,
+                  }
+                  setSettings(next)
+                  saveSettings(next)
+                }}
+                onSaveToNewNote={handleSaveAgentToNewNote}
+                onJumpToPage={handleJumpToDocPage}
+                onUpdateDocumentPages={handleUpdateDocumentPages}
+                onNotify={notify}
+              />
+            </Suspense>
+          )}
+        </div>
         <OnboardingModal
           open={onboardingOpen}
           onDismiss={dismissOnboarding}

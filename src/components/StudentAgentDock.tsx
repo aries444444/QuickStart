@@ -150,6 +150,7 @@ export interface StudentAgentDockProps {
   open: boolean
   pinned: boolean
   allowPin?: boolean
+  fullHeight?: boolean
   onTogglePin: () => void
   onClose: () => void
   /** Strictly read-only QuickStart workspace data for adaptive personalization */
@@ -176,6 +177,7 @@ export function StudentAgentDock({
   open,
   pinned,
   allowPin = true,
+  fullHeight = false,
   onTogglePin,
   onClose,
   activeFolder,
@@ -193,7 +195,7 @@ export function StudentAgentDock({
 }: StudentAgentDockProps) {
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig(qsSettings))
   const [subTab, setSubTab] = useState<DockSubTab>('chat')
-  const [width, setWidth] = useState<number>(416)
+  const [width, setWidth] = useState<number>(380)
 
   const [sessions, setSessions] = useState<ArchivedConversation[]>(() => loadChatArchive().sessions)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
@@ -463,8 +465,8 @@ export function StudentAgentDock({
     }
     const onMove = (e: MouseEvent) => {
       if (!draggingWidthRef.current) return
-      const maxAllowed = Math.max(340, Math.min(620, Math.floor(window.innerWidth * 0.52)))
-      const next = Math.min(maxAllowed, Math.max(340, window.innerWidth - e.clientX))
+      const maxAllowed = Math.max(320, Math.min(580, Math.floor(window.innerWidth * 0.45)))
+      const next = Math.min(maxAllowed, Math.max(320, window.innerWidth - e.clientX))
       setWidth(next)
     }
     window.addEventListener('mousemove', onMove)
@@ -1343,11 +1345,13 @@ export function StudentAgentDock({
   }
 
   const containerClass = pinned
-    ? 'relative shrink-0 h-[calc(100vh-48px)] sticky top-12 border-l border-zinc-800/90 bg-[#0b0d12] flex flex-col text-zinc-100'
+    ? `relative shrink-0 ${
+        fullHeight ? 'h-screen top-0' : 'h-[calc(100vh-48px)] top-12'
+      } sticky border-l border-zinc-800/90 bg-[#0b0d12] flex flex-col text-zinc-100`
     : 'fixed top-12 right-0 bottom-0 z-40 border-l border-zinc-800/90 bg-[#0b0d12]/98 backdrop-blur-md shadow-[-12px_0_36px_rgba(0,0,0,0.45)] flex flex-col text-zinc-100'
 
   return (
-    <aside className={containerClass} style={{ width: `${width}px` }}>
+    <aside className={containerClass} style={{ width: `${width}px`, maxWidth: '45vw' }}>
       {/* Left drag resize handle */}
       <div
         onMouseDown={() => {
@@ -1395,7 +1399,7 @@ export function StudentAgentDock({
                   ? 'bg-zinc-800 text-zinc-100'
                   : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100'
               }`}
-              title={pinned ? '取消固定' : '固定分栏'}
+              title={pinned ? '切换悬浮窗口' : '切换并排分栏'}
             >
               {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
             </button>

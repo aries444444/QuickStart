@@ -1366,7 +1366,7 @@ export function DocumentReader({
         </div>
 
         {/* Page, Zoom, and Annotations Sidebar Toggle */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {isEditableTextDoc && (
             <button
               type="button"
@@ -1433,7 +1433,7 @@ export function DocumentReader({
           )}
 
           {(activeDoc?.kind === 'pdf' || activeDoc?.kind === 'image') && (
-            <div className="hidden items-center gap-0.5 rounded-xl border border-slate-800 bg-slate-900 px-1 py-1 text-xs sm:flex">
+            <div className="flex items-center gap-0.5 rounded-xl border border-slate-800 bg-slate-900 px-1 py-1 text-xs">
               <button
                 onClick={() => setScale((s) => Math.max(0.6, Number((s - 0.15).toFixed(2))))}
                 className="rounded-lg p-1 text-slate-300 hover:bg-slate-800"
@@ -1481,7 +1481,7 @@ export function DocumentReader({
           ref={scrollContainerRef}
           onScroll={handleReaderScroll}
           onMouseUp={handleTextSelectionMouseUp}
-          className="relative flex flex-1 flex-col overflow-auto p-6"
+          className="relative flex min-w-0 flex-1 flex-col overflow-auto p-6"
         >
           {loadingDoc ? (
             <div className="m-auto flex flex-col items-center gap-3 text-sm text-slate-400">
@@ -1730,7 +1730,7 @@ export function DocumentReader({
 
         {/* Collapsible Minimalist Annotations Sidebar */}
         {sidebarOpen && (
-          <aside className="flex w-80 shrink-0 flex-col border-l border-slate-800/80 bg-slate-950/90">
+          <aside className="flex w-64 shrink-0 flex-col border-l border-slate-800/80 bg-slate-950/90 xl:w-72 2xl:w-80">
             <div className="space-y-2.5 border-b border-slate-800/80 p-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-bold tracking-wide text-white">
