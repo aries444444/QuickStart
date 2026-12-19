@@ -1,39 +1,55 @@
 # QuickStart
 
-面向个人自学的本地桌面阅读与学习软件，把课程资料管理、多格式阅读、划词翻译、原位批注、公式笔记和学习助手放进同一个窗口。
+平时看英文教材、课件和论文的时候，经常要同时开 PDF 阅读器、翻译软件、笔记软件和浏览器查资料，切来切去很打断思路。QuickStart 是一个本地优先的桌面自学工具，把课程文件管理、文档阅读、划词翻译、原位批注、公式笔记和侧边问答都放进了同一个窗口里。
 
-[下载最新版本](https://github.com/aries444444/QuickStart/releases/latest) · [更新日志](CHANGELOG.md)
+[下载最新版本](https://github.com/aries444444/QuickStart/releases/latest) | [更新日志](CHANGELOG.md)
 
-## 功能
+<p align="center">
+  <img src="docs/assets/preview-workspace.png" alt="QuickStart 阅读与侧边学习助手界面" width="100%" />
+</p>
 
-- **课程目录管理**  
-  支持直接导入本地文件夹并保留原有子目录层级（导入仅保存副本，不修改原文件）。提供左侧目录树、前进/后退与面包屑导航、新建空白 `.md / .txt` 文档和子文件夹、拖拽移动、剪切/复制/粘贴、右键菜单以及删除二次确认。
+## 阅读、翻译和批注
 
-- **多格式阅读、划词翻译与朗读**  
-  多标签页阅读常见文档，自动记录每个文件的页码与缩放位置。划词翻译自动处理 PDF 断行并保护数学公式，支持免费翻译和自带模型 API 两种方式；支持美音、英音、中文译文朗读及常见数学符号读法提示。扫描版 PDF 和图片自动 OCR 并保留上下标结构；导入 `.pptx / .docx / .xlsx` 时优先调用本机 Office 或 LibreOffice 生成 PDF 副本。
+打开课件或论文后，可以用多标签页同时翻看几份资料，软件会自动记住每份文档上次看到哪一页以及缩放比例。导入的 PPT、Word 和 Excel 在桌面端会优先调用本机 Office 或 LibreOffice 转成 PDF 副本，扫描版 PDF 和图片则会自动跑 OCR 并尽量保留上下标结构。
 
-- **原位批注与公式笔记**  
-  在文档原位置添加五色高亮与批注，支持整门课汇总导出。课程笔记、批注和「随手记」支持 `Ctrl + M` 可视化公式编辑、`/` 符号快搜、`;短码 + 空格` 快捷输入以及函数图像绘制；阅读文档时按 `Alt + N` 可打开随手记与手写画板。
+看外文资料时点一下「翻译」，直接划选句子或公式就能出译文。免费通道拿来查大意够用，如果填了自己的模型 API Key，也可以在「设置 / 翻译与 OCR」里把划词引擎切成模型 API，整句翻译会结合当前课程的学科语境和术语表。译文浮窗里还带了美音、英音和中文译文朗读，遇到不认识的数学符号也能直接听读法。
 
-- **学习助手（`Alt + A`）**  
-  填入自己的模型 API Key 即可在侧边使用。助手可按需检索整门课程的资料、翻阅指定页码、读取笔记并维护长期记忆，回答中的 `[文档名 · P页码]` 可直接点击跳回原页。支持对话归档、结果转存为当前页批注或独立笔记，以及标准 MCP 协议（`stdio` / `Streamable HTTP`）接入外部工具。
+需要做记号的时候切到「注释」，可以在原文上叠五种颜色的高亮和批注，所有内容单独存成数据，不会改动硬盘里的原文件。读文档时按 `Alt + N` 会呼出「随手记」和手写画板，笔记和批注里都支持 `Ctrl + M` 可视化公式输入、`/` 搜索符号、`;短码` 快输以及简单的函数图像绘制。
 
-- **本地检索与学科支持**  
-  桌面端内置轻量本地语义检索（纯 CPU 运行，不依赖 Python、Ollama 或独立显卡），导入 PDF 后在后台索引全课页面，与 BM25 混合召回。创建或导入课程时可选择学科，用于专业术语翻译，并为对应学科按需提供参考文档。
+## 课程目录与学科设置
 
-- **学习热力图与主题**  
-  首页按天记录阅读时长、批注、笔记、查译和提问，支持切换近半年或近一年视图、查看单日明细与月度概览；设置中提供深色和浅色两套主题。
+每门课对应一个文件夹，直接拖入或导入整套本地目录就能保留原来的多级结构，导入进来的是副本，删改都不会动到你原本存好的文件。界面按 Windows 文件资源管理器的习惯来做，左侧有可展开的目录树，支持面包屑和前进后退、新建空白 `.md` 或 `.txt` 文档、拖拽移动、剪切复制粘贴、右键菜单以及删除二次确认。
 
-## 安装与运行
+新建或导入课程时可以顺手选一下学科（数学、物理、计算机、经济金融、生物医学或人文社科），后面做划词翻译时会自动套用对应术语，侧边问答也会按需带上该学科的基础参考文档。
 
-### 下载桌面版
+<p align="center">
+  <img src="docs/assets/preview-library.png" alt="QuickStart 课程目录管理界面" width="100%" />
+</p>
 
-前往 [Releases](https://github.com/aries444444/QuickStart/releases/latest) 下载对应安装包：
+## 侧边学习助手与本地检索
 
-- **Windows**：`QuickStart-*-win-x64-setup.exe`（安装版）或 `QuickStart-*-win-x64.zip`（免安装压缩包），升级时自动保留原有数据。
-- **macOS**：Apple Silicon 下载 `QuickStart-*-mac-arm64.dmg`，Intel 芯片下载 `QuickStart-*-mac-x64.dmg`。
+按 `Alt + A` 可以拉出侧边问答面板，填入你自己的模型 API Key 就能直接连主流大模型。提问时它不是只看你发出去的那一句话，而是可以自己去翻整门课的资料、跳到对应页码、读你写过的笔记，回答里带出的 `[文档名 P页码]` 点一下就能跳回原页。
 
-### 本地运行
+为了不让普通电脑装一堆环境，桌面端直接内置了一个纯 CPU 运行的轻量语义检索模块，不需要独显、Python 或 Ollama。导入 PDF 后会在后台默默建好索引，配合关键词检索一起找资料。长期记忆也会跟着你的学习过程动态更新，上下文聊长了可以用 `/compact` 压缩，需要接外部工具的话还内置了标准 MCP 客户端（支持 `stdio` 和 `Streamable HTTP`）。
+
+## 学习记录与主题
+
+首页放了一张按天统计的学习热力图，把每天的阅读时长、批注、笔记、查译和提问都记在一起，可以切近半年或近一年看节奏，也能点开某一天看明细或展开月度概览。界面默认是深色，习惯白底黑字的话可以在设置里切到浅色主题。
+
+<p align="center">
+  <img src="docs/assets/preview-dashboard.png" alt="QuickStart 首页与学习热力图" width="100%" />
+</p>
+
+## 安装和运行
+
+### 直接下载桌面版
+
+去 [Releases 页面](https://github.com/aries444444/QuickStart/releases/latest) 下对应系统的包就行：
+
+- Windows：推荐下载 `QuickStart-*-win-x64-setup.exe` 安装版，或者下 `QuickStart-*-win-x64.zip` 解压直接运行。覆盖升级时原来的课程、批注和笔记都会保留。
+- macOS：Apple Silicon 芯片下 `arm64.dmg`，Intel 芯片下 `x64.dmg`。
+
+### 从源码运行或打包
 
 ```bash
 git clone https://github.com/aries444444/QuickStart.git
@@ -42,46 +58,28 @@ npm install
 npm run dev
 ```
 
-启动后在浏览器打开 `http://localhost:5173`。
-
-### 自行打包
+启动后在浏览器打开 `http://localhost:5173`。如果要自己打桌面安装包：
 
 ```bash
-# Windows（生成 .exe 安装包与 .zip）
-npm run desktop:release:win
-
-# macOS（需在 macOS 下运行）
-npm run desktop:release:mac
+npm run desktop:release:win   # Windows 安装包和 zip
+npm run desktop:release:mac   # macOS dmg 和 zip（需在 macOS 下运行）
 ```
 
-## 快捷键与指令
+## 快捷键和斜杠指令
 
-### 常用快捷键
-
-| 快捷键 | 说明 |
+| 操作 | 快捷键 |
 | :--- | :--- |
-| `Alt + A` | 打开 / 收起学习助手 |
-| `Alt + N` | 阅读文档时打开 / 收起随手记 |
-| `Ctrl + M` | 在笔记或批注中打开可视化公式编辑框 |
-| `/ + 关键词` | 在笔记或批注中搜索并插入 LaTeX 符号 |
-| `;短码 + 空格` | 快速输入常用符号（如 `;a` `;e` `;d` `;inf` `;in` `;le` `;->`） |
-| `F2` / `Del` / `Ctrl + X/C/V` | 目录内重命名、删除、剪切 / 复制 / 粘贴 |
-| `Alt + ←/→` / `Ctrl + Shift + N` | 目录前进/后退、新建文件夹 |
-| 鼠标中键点击标签页 | 关闭对应文档标签页 |
+| 打开或收起侧边学习助手 | `Alt + A` |
+| 阅读文档时呼出随手记和画板 | `Alt + N` |
+| 打开可视化公式编辑框 | `Ctrl + M` |
+| 搜索并插入 LaTeX 符号 | `/ + 关键词` |
+| 短码快速输入符号（如 `;a` `;inf` `;->`） | `;短码 + 空格` |
+| 目录内重命名、删除、剪切复制粘贴 | `F2` / `Del` / `Ctrl + X/C/V` |
+| 目录前进后退、新建文件夹 | `Alt + ←/→` / `Ctrl + Shift + N` |
+| 关闭对应文档标签页 | 鼠标中键点击标签 |
 
-### 学习助手斜杠指令
+在侧边助手输入框里敲 `/` 会弹出指令菜单，常用的有 `/start`（新对话）、`/compact`（压缩上下文并沉淀记忆）、`/search`（本地检索本课资料）、`/memory`（查看或写入记忆）、`/context`（查看当前模型与索引状态）、`/mcp`、`/export` 和 `/clear`。
 
-在输入框键入 `/` 可直接选择：
+## 支持的格式与数据存放
 
-- `/start [问题]`（`/new`）：新建对话
-- `/compact [重点]`：压缩当前对话上下文，并将关键结论写入长期记忆
-- `/search <关键词>`：本地混合检索当前课程资料，返回可跳页结果
-- `/memory [内容]`：查看或记录当前课程的长期记忆
-- `/context`（`/status`）：查看当前模型、上下文占用、课程索引、学科参考与 MCP 状态
-- `/mcp` / `/export` / `/clear` / `/help`：查看 MCP 工具、导出 Markdown、清空对话或查看帮助
-
-## 支持格式与数据说明
-
-- **支持格式**：`PDF`、`PPT / PPTX`、`Word (.doc / .docx)`、`Excel (.xls / .xlsx / .csv)`、`PNG / JPG / WEBP / BMP`、`Markdown / TXT / HTML / JSON / TeX`、`EPUB`。
-- **数据存储**：课程文件、批注、笔记、记忆与对话记录全部保存在本地用户数据目录，与程序本体分离；导入仅保存副本，不修改原文件。
-- **主要依赖**：React 19、TypeScript、Vite、Tailwind CSS、Electron、ONNX Runtime、PDF.js、KaTeX、MathLive、pdf-lib、Tesseract.js。
+目前支持 PDF、PPT/PPTX、Word、Excel/CSV、常见图片（PNG/JPG/WEBP/BMP）、Markdown、TXT、HTML、JSON、TeX 和 EPUB。所有导入的副本、批注、笔记、对话和记忆都存在本地用户数据目录里，和软件安装目录分开，不上传也不改动你的原始文件。
