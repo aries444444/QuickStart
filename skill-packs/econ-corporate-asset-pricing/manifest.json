@@ -1,0 +1,19 @@
+{
+  "id": "econ-corporate-asset-pricing",
+  "name": "公司金融与资产定价",
+  "version": "1.0.0",
+  "discipline": "economics",
+  "description": "从现金流折现到风险定价，比较融资方式，推导债券和期权价格。",
+  "sources": [
+    {
+      "title": "MIT OCW 15.401 Finance Theory I",
+      "author": "Andrew Lo",
+      "url": "https://ocw.mit.edu/courses/15-401-finance-theory-i-fall-2008/"
+    },
+    {
+      "title": "OpenStax Principles of Finance",
+      "author": "OpenStax",
+      "url": "https://openstax.org/details/books/principles-finance"
+    }
+  ]
+}

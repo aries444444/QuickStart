@@ -6,7 +6,7 @@ const ROOT = path.resolve(import.meta.dirname, '..')
 const SKILL_PACKS_DIR = path.join(ROOT, 'skill-packs')
 const RAW_BASE = 'https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs'
 
-// Curriculum ordering: foundational math -> intermediate -> advanced -> other disciplines
+// Curriculum ordering: Math (14) -> Physics (4) -> CS (5) -> Economics & Finance (3) -> Biomed (2)
 const PREFERRED_ORDER = [
   'math-calculus',
   'math-linear-algebra',
@@ -19,8 +19,23 @@ const PREFERRED_ORDER = [
   'math-topology',
   'math-measure-theory',
   'math-functional-analysis',
+  'math-differential-geometry',
+  'math-stochastic-processes',
   'math-convex-optimization',
+  'physics-mechanics',
+  'physics-electromagnetism',
+  'physics-thermodynamics-statmech',
+  'physics-quantum-mechanics',
   'cs-algorithms-os',
+  'cs-systems-architecture',
+  'cs-networks-databases',
+  'cs-machine-learning-dl',
+  'cs-compilers-distributed',
+  'econ-micro-macro',
+  'econ-econometrics',
+  'econ-corporate-asset-pricing',
+  'biomed-molecular-cell',
+  'biomed-biochem-physiology',
 ]
 
 const VALID_DISCIPLINES = new Set([

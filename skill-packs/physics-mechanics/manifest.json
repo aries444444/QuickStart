@@ -1,0 +1,19 @@
+{
+  "id": "physics-mechanics",
+  "name": "经典力学与理论力学",
+  "version": "1.0.0",
+  "discipline": "physics",
+  "description": "从受力分析和守恒律到拉格朗日方程与哈密顿方程，用轨道、滚动和振子检验解法。",
+  "sources": [
+    {
+      "title": "OpenStax University Physics Volume 1",
+      "author": "Samuel J. Ling, Jeff Sanny, William Moebs",
+      "url": "https://openstax.org/details/books/university-physics-volume-1"
+    },
+    {
+      "title": "MIT OCW 8.01SC Classical Mechanics",
+      "author": "Deepto Chakrabarty, Peter Dourmashkin, Michelle Tomasik, Anna Frebel, Vladan Vuletic",
+      "url": "https://ocw.mit.edu/courses/8-01sc-classical-mechanics-fall-2016/"
+    }
+  ]
+}

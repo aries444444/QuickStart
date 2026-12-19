@@ -1,6 +1,6 @@
 {
   "id": "math-abstract-algebra",
-  "name": "抽象代数（群、环、域与伽罗瓦理论）",
+  "name": "抽象代数",
   "version": "1.0.0",
   "discipline": "math",
   "description": "从陪集与群作用到环的分解和域扩张，用伽罗瓦群判断方程能否用根式求解。",

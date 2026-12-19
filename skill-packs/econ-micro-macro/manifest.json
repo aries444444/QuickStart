@@ -1,0 +1,19 @@
+{
+  "id": "econ-micro-macro",
+  "name": "微观经济学与宏观经济学",
+  "version": "1.0.0",
+  "discipline": "economics",
+  "description": "从消费者选择、厂商定价和市场失灵，推到短期波动、长期增长与开放经济。",
+  "sources": [
+    {
+      "title": "OpenStax Principles of Economics 3e",
+      "author": "OpenStax",
+      "url": "https://openstax.org/details/books/principles-economics-3e"
+    },
+    {
+      "title": "MIT OCW 14.01 Principles of Microeconomics",
+      "author": "Jonathan Gruber",
+      "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "econ-econometrics",
+  "name": "计量经济学与因果推断",
+  "version": "1.0.0",
+  "discipline": "economics",
+  "description": "用培训与政策评估的例子，区分回归估计、因果识别和统计推断。",
+  "sources": [
+    {
+      "title": "The Effect",
+      "author": "Nick Huntington-Klein",
+      "url": "https://theeffectbook.net/"
+    },
+    {
+      "title": "Causal Inference: The Mixtape",
+      "author": "Scott Cunningham",
+      "url": "https://mixtape.scunning.com/"
+    }
+  ]
+}

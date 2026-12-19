@@ -1,0 +1,19 @@
+{
+  "id": "biomed-biochem-physiology",
+  "name": "生物化学与人体生理学",
+  "version": "1.0.0",
+  "discipline": "biomed",
+  "description": "从蛋白质结构和酶促反应讲到能量代谢、膜电位与循环、呼吸和肾脏调节。",
+  "sources": [
+    {
+      "title": "OpenStax Anatomy and Physiology 2e",
+      "author": "OpenStax",
+      "url": "https://openstax.org/details/books/anatomy-and-physiology-2e"
+    },
+    {
+      "title": "MIT OCW 7.05 General Biochemistry",
+      "author": "Michael Yaffe, Matthew Vander Heiden",
+      "url": "https://ocw.mit.edu/courses/7-05-general-biochemistry-spring-2020/"
+    }
+  ]
+}

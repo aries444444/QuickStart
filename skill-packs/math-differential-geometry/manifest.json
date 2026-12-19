@@ -1,0 +1,19 @@
+{
+  "id": "math-differential-geometry",
+  "name": "微分几何与流形基础",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从曲线的标架和曲面的度量算曲率，再用切向量与微分形式说明流形上的微分和积分。",
+  "sources": [
+    {
+      "title": "MIT OCW 18.965 Geometry of Manifolds I",
+      "author": "MIT OpenCourseWare",
+      "url": "https://ocw.mit.edu/courses/18-965-geometry-of-manifolds-fall-2004/"
+    },
+    {
+      "title": "MIT OCW 18.950 Differential Geometry",
+      "author": "MIT OpenCourseWare",
+      "url": "https://ocw.mit.edu/courses/18-950-differential-geometry-fall-2008/"
+    }
+  ]
+}

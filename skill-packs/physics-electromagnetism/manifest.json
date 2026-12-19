@@ -1,0 +1,19 @@
+{
+  "id": "physics-electromagnetism",
+  "name": "电磁学与电动力学",
+  "version": "1.0.0",
+  "discipline": "physics",
+  "description": "从电荷和电流求场，用边界条件处理介质与反射，再由麦克斯韦方程讨论能流、辐射和相对论。",
+  "sources": [
+    {
+      "title": "OpenStax University Physics Volume 2",
+      "author": "Samuel J. Ling, Jeff Sanny, William Moebs",
+      "url": "https://openstax.org/details/books/university-physics-volume-2"
+    },
+    {
+      "title": "MIT OCW 8.02SC Electricity and Magnetism",
+      "author": "MIT OpenCourseWare",
+      "url": "https://ocw.mit.edu/courses/8-02-physics-ii-electricity-and-magnetism-spring-2007/"
+    }
+  ]
+}

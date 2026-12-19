@@ -1,6 +1,6 @@
 {
   "id": "math-calculus",
-  "name": "微积分（单变量与多变量）",
+  "name": "微积分",
   "version": "1.0.0",
   "discipline": "math",
   "description": "从极限与微积分基本定理到级数、多元微分和曲面积分，配有误差估计、计算例和反例。",

@@ -1,0 +1,19 @@
+{
+  "id": "cs-systems-architecture",
+  "name": "计算机组成与系统底层",
+  "version": "1.0.0",
+  "discipline": "cs",
+  "description": "从位串和指令追踪一次程序执行，分析流水线停顿、缓存缺失、链接与设备访问。",
+  "sources": [
+    {
+      "title": "CMU 15-213 Introduction to Computer Systems",
+      "author": "Carnegie Mellon University",
+      "url": "https://www.cs.cmu.edu/~213/"
+    },
+    {
+      "title": "MIT OCW 6.004 Computation Structures",
+      "author": "Massachusetts Institute of Technology",
+      "url": "https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/"
+    }
+  ]
+}

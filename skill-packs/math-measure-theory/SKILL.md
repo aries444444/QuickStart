@@ -8,3 +8,5 @@
 - 06 在几乎处处相等的意义下定义函数空间，计算范数与对偶。
 
 使用叶戈罗夫定理要查总测度，使用控制收敛定理要找同一个可积上界。积分为零推出函数几乎处处为零时，别漏掉非负条件。
+
+测度与积分的术语可对照周民强《实变函数论》、Axler 的《Measure, Integration & Real Analysis》与陶哲轩的《An Introduction to Measure Theory》。

@@ -1,0 +1,19 @@
+{
+  "id": "math-stochastic-processes",
+  "name": "随机过程与鞅论基础",
+  "version": "1.0.0",
+  "discipline": "math",
+  "description": "从随机游动的首达时间与长期频率出发，讨论连续时间马尔可夫链、停时和布朗运动的随机积分。",
+  "sources": [
+    {
+      "title": "MIT OCW 18.445 Introduction to Stochastic Processes",
+      "author": "MIT OpenCourseWare",
+      "url": "https://ocw.mit.edu/courses/18-445-introduction-to-stochastic-processes-spring-2015/"
+    },
+    {
+      "title": "MIT OCW 6.262 Discrete Stochastic Processes",
+      "author": "MIT OpenCourseWare",
+      "url": "https://ocw.mit.edu/courses/6-262-discrete-stochastic-processes-spring-2011/"
+    }
+  ]
+}

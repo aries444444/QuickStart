@@ -1,0 +1,19 @@
+{
+  "id": "cs-networks-databases",
+  "name": "计算机网络与数据库系统",
+  "version": "1.0.0",
+  "discipline": "cs",
+  "description": "追踪报文从主机到服务器的路径，再从查询计划、并发调度与日志还原一次事务。",
+  "sources": [
+    {
+      "title": "Stanford CS144 Introduction to Computer Networking",
+      "author": "Stanford University",
+      "url": "https://cs144.github.io/"
+    },
+    {
+      "title": "CMU 15-445 Database Systems",
+      "author": "Carnegie Mellon University",
+      "url": "https://15445.courses.cs.cmu.edu/"
+    }
+  ]
+}

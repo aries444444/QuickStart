@@ -1,7 +1,7 @@
 [
   {
     "id": "math-calculus",
-    "name": "微积分（单变量与多变量）",
+    "name": "微积分",
     "version": "1.0.0",
     "discipline": "math",
     "description": "从极限与微积分基本定理到级数、多元微分和曲面积分，配有误差估计、计算例和反例。",
@@ -18,7 +18,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-calculus.zip",
-    "sizeKb": 9.7
+    "sizeKb": 9.77
   },
   {
     "id": "math-linear-algebra",
@@ -39,7 +39,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-linear-algebra.zip",
-    "sizeKb": 9.37
+    "sizeKb": 9.45
   },
   {
     "id": "math-ode-pde",
@@ -60,7 +60,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-ode-pde.zip",
-    "sizeKb": 9.67
+    "sizeKb": 9.75
   },
   {
     "id": "math-discrete-combinatorics",
@@ -81,7 +81,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-discrete-combinatorics.zip",
-    "sizeKb": 9.09
+    "sizeKb": 9.2
   },
   {
     "id": "math-probability-statistics",
@@ -102,11 +102,11 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-probability-statistics.zip",
-    "sizeKb": 10.85
+    "sizeKb": 10.98
   },
   {
     "id": "math-real-analysis",
-    "name": "实分析（数学分析进阶）",
+    "name": "实分析",
     "version": "1.0.0",
     "discipline": "math",
     "description": "从上确界原理到函数列的一致收敛，讨论紧性、微分与黎曼积分的适用条件。",
@@ -123,7 +123,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-real-analysis.zip",
-    "sizeKb": 10.75
+    "sizeKb": 10.82
   },
   {
     "id": "math-complex-analysis",
@@ -144,11 +144,11 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-complex-analysis.zip",
-    "sizeKb": 10.78
+    "sizeKb": 10.88
   },
   {
     "id": "math-abstract-algebra",
-    "name": "抽象代数（群、环、域与伽罗瓦理论）",
+    "name": "抽象代数",
     "version": "1.0.0",
     "discipline": "math",
     "description": "从陪集与群作用到环的分解和域扩张，用伽罗瓦群判断方程能否用根式求解。",
@@ -165,7 +165,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-abstract-algebra.zip",
-    "sizeKb": 11.81
+    "sizeKb": 11.87
   },
   {
     "id": "math-topology",
@@ -186,7 +186,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-topology.zip",
-    "sizeKb": 12.21
+    "sizeKb": 12.32
   },
   {
     "id": "math-measure-theory",
@@ -207,7 +207,7 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-measure-theory.zip",
-    "sizeKb": 10.9
+    "sizeKb": 11.04
   },
   {
     "id": "math-functional-analysis",
@@ -228,7 +228,49 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-functional-analysis.zip",
-    "sizeKb": 9.44
+    "sizeKb": 9.5
+  },
+  {
+    "id": "math-differential-geometry",
+    "name": "微分几何与流形基础",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从曲线的标架和曲面的度量算曲率，再用切向量与微分形式说明流形上的微分和积分。",
+    "sources": [
+      {
+        "title": "MIT OCW 18.965 Geometry of Manifolds I",
+        "author": "MIT OpenCourseWare",
+        "url": "https://ocw.mit.edu/courses/18-965-geometry-of-manifolds-fall-2004/"
+      },
+      {
+        "title": "MIT OCW 18.950 Differential Geometry",
+        "author": "MIT OpenCourseWare",
+        "url": "https://ocw.mit.edu/courses/18-950-differential-geometry-fall-2008/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-differential-geometry.zip",
+    "sizeKb": 10.45
+  },
+  {
+    "id": "math-stochastic-processes",
+    "name": "随机过程与鞅论基础",
+    "version": "1.0.0",
+    "discipline": "math",
+    "description": "从随机游动的首达时间与长期频率出发，讨论连续时间马尔可夫链、停时和布朗运动的随机积分。",
+    "sources": [
+      {
+        "title": "MIT OCW 18.445 Introduction to Stochastic Processes",
+        "author": "MIT OpenCourseWare",
+        "url": "https://ocw.mit.edu/courses/18-445-introduction-to-stochastic-processes-spring-2015/"
+      },
+      {
+        "title": "MIT OCW 6.262 Discrete Stochastic Processes",
+        "author": "MIT OpenCourseWare",
+        "url": "https://ocw.mit.edu/courses/6-262-discrete-stochastic-processes-spring-2011/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-stochastic-processes.zip",
+    "sizeKb": 12.24
   },
   {
     "id": "math-convex-optimization",
@@ -249,7 +291,91 @@
       }
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/math-convex-optimization.zip",
-    "sizeKb": 9.97
+    "sizeKb": 10.08
+  },
+  {
+    "id": "physics-mechanics",
+    "name": "经典力学与理论力学",
+    "version": "1.0.0",
+    "discipline": "physics",
+    "description": "从受力分析和守恒律到拉格朗日方程与哈密顿方程，用轨道、滚动和振子检验解法。",
+    "sources": [
+      {
+        "title": "OpenStax University Physics Volume 1",
+        "author": "Samuel J. Ling, Jeff Sanny, William Moebs",
+        "url": "https://openstax.org/details/books/university-physics-volume-1"
+      },
+      {
+        "title": "MIT OCW 8.01SC Classical Mechanics",
+        "author": "Deepto Chakrabarty, Peter Dourmashkin, Michelle Tomasik, Anna Frebel, Vladan Vuletic",
+        "url": "https://ocw.mit.edu/courses/8-01sc-classical-mechanics-fall-2016/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/physics-mechanics.zip",
+    "sizeKb": 8.31
+  },
+  {
+    "id": "physics-electromagnetism",
+    "name": "电磁学与电动力学",
+    "version": "1.0.0",
+    "discipline": "physics",
+    "description": "从电荷和电流求场，用边界条件处理介质与反射，再由麦克斯韦方程讨论能流、辐射和相对论。",
+    "sources": [
+      {
+        "title": "OpenStax University Physics Volume 2",
+        "author": "Samuel J. Ling, Jeff Sanny, William Moebs",
+        "url": "https://openstax.org/details/books/university-physics-volume-2"
+      },
+      {
+        "title": "MIT OCW 8.02SC Electricity and Magnetism",
+        "author": "MIT OpenCourseWare",
+        "url": "https://ocw.mit.edu/courses/8-02-physics-ii-electricity-and-magnetism-spring-2007/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/physics-electromagnetism.zip",
+    "sizeKb": 8.6
+  },
+  {
+    "id": "physics-thermodynamics-statmech",
+    "name": "热力学与统计物理",
+    "version": "1.0.0",
+    "discipline": "physics",
+    "description": "从热机效率和相平衡到系综与量子统计，比较伊辛模型的平均场近似和精确解。",
+    "sources": [
+      {
+        "title": "MIT OCW 8.044 Statistical Physics I",
+        "author": "Thomas Greytak",
+        "url": "https://ocw.mit.edu/courses/8-044-statistical-physics-i-spring-2013/"
+      },
+      {
+        "title": "MIT OCW 8.333 Statistical Mechanics I",
+        "author": "Mehran Kardar",
+        "url": "https://ocw.mit.edu/courses/8-333-statistical-mechanics-i-statistical-mechanics-of-particles-fall-2013/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/physics-thermodynamics-statmech.zip",
+    "sizeKb": 8.71
+  },
+  {
+    "id": "physics-quantum-mechanics",
+    "name": "量子力学",
+    "version": "1.0.0",
+    "discipline": "physics",
+    "description": "从态矢量与测量概率到束缚态、角动量和近似方法，用双自旋系统区分叠加、混合与纠缠。",
+    "sources": [
+      {
+        "title": "The Feynman Lectures on Physics Vol. III",
+        "author": "Richard P. Feynman, Robert B. Leighton, Matthew Sands",
+        "url": "https://www.feynmanlectures.caltech.edu/III_toc.html"
+      },
+      {
+        "title": "MIT OCW 8.04 Quantum Physics I",
+        "author": "Barton Zwiebach",
+        "url": "https://ocw.mit.edu/courses/8-04-quantum-physics-i-spring-2016/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/physics-quantum-mechanics.zip",
+    "sizeKb": 8.9
   },
   {
     "id": "cs-algorithms-os",
@@ -271,5 +397,194 @@
     ],
     "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-algorithms-os.zip",
     "sizeKb": 8.96
+  },
+  {
+    "id": "cs-systems-architecture",
+    "name": "计算机组成与系统底层",
+    "version": "1.0.0",
+    "discipline": "cs",
+    "description": "从位串和指令追踪一次程序执行，分析流水线停顿、缓存缺失、链接与设备访问。",
+    "sources": [
+      {
+        "title": "CMU 15-213 Introduction to Computer Systems",
+        "author": "Carnegie Mellon University",
+        "url": "https://www.cs.cmu.edu/~213/"
+      },
+      {
+        "title": "MIT OCW 6.004 Computation Structures",
+        "author": "Massachusetts Institute of Technology",
+        "url": "https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-systems-architecture.zip",
+    "sizeKb": 8.74
+  },
+  {
+    "id": "cs-networks-databases",
+    "name": "计算机网络与数据库系统",
+    "version": "1.0.0",
+    "discipline": "cs",
+    "description": "追踪报文从主机到服务器的路径，再从查询计划、并发调度与日志还原一次事务。",
+    "sources": [
+      {
+        "title": "Stanford CS144 Introduction to Computer Networking",
+        "author": "Stanford University",
+        "url": "https://cs144.github.io/"
+      },
+      {
+        "title": "CMU 15-445 Database Systems",
+        "author": "Carnegie Mellon University",
+        "url": "https://15445.courses.cs.cmu.edu/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-networks-databases.zip",
+    "sizeKb": 9.49
+  },
+  {
+    "id": "cs-machine-learning-dl",
+    "name": "机器学习与深度学习",
+    "version": "1.0.0",
+    "discipline": "cs",
+    "description": "从样本划分、目标函数和梯度推导模型的训练过程，用验证误差和计算量比较方法。",
+    "sources": [
+      {
+        "title": "Dive into Deep Learning d2l.ai",
+        "author": "Aston Zhang, Zachary C. Lipton, Mu Li and Alexander J. Smola",
+        "url": "https://zh.d2l.ai/"
+      },
+      {
+        "title": "Stanford CS229 Machine Learning",
+        "author": "Stanford University",
+        "url": "https://cs229.stanford.edu/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-machine-learning-dl.zip",
+    "sizeKb": 9.73
+  },
+  {
+    "id": "cs-compilers-distributed",
+    "name": "编译原理与分布式系统",
+    "version": "1.0.0",
+    "discipline": "cs",
+    "description": "沿语法树和控制流图追踪程序变换，按消息顺序检验副本一致性、事务提交与故障恢复。",
+    "sources": [
+      {
+        "title": "MIT 6.5840 Distributed Systems",
+        "author": "Massachusetts Institute of Technology",
+        "url": "https://pdos.csail.mit.edu/6.824/"
+      },
+      {
+        "title": "Stanford CS143 Compilers",
+        "author": "Stanford University",
+        "url": "https://web.stanford.edu/class/cs143/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/cs-compilers-distributed.zip",
+    "sizeKb": 10.12
+  },
+  {
+    "id": "econ-micro-macro",
+    "name": "微观经济学与宏观经济学",
+    "version": "1.0.0",
+    "discipline": "economics",
+    "description": "从消费者选择、厂商定价和市场失灵，推到短期波动、长期增长与开放经济。",
+    "sources": [
+      {
+        "title": "OpenStax Principles of Economics 3e",
+        "author": "OpenStax",
+        "url": "https://openstax.org/details/books/principles-economics-3e"
+      },
+      {
+        "title": "MIT OCW 14.01 Principles of Microeconomics",
+        "author": "Jonathan Gruber",
+        "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/econ-micro-macro.zip",
+    "sizeKb": 8.14
+  },
+  {
+    "id": "econ-econometrics",
+    "name": "计量经济学与因果推断",
+    "version": "1.0.0",
+    "discipline": "economics",
+    "description": "用培训与政策评估的例子，区分回归估计、因果识别和统计推断。",
+    "sources": [
+      {
+        "title": "The Effect",
+        "author": "Nick Huntington-Klein",
+        "url": "https://theeffectbook.net/"
+      },
+      {
+        "title": "Causal Inference: The Mixtape",
+        "author": "Scott Cunningham",
+        "url": "https://mixtape.scunning.com/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/econ-econometrics.zip",
+    "sizeKb": 7.82
+  },
+  {
+    "id": "econ-corporate-asset-pricing",
+    "name": "公司金融与资产定价",
+    "version": "1.0.0",
+    "discipline": "economics",
+    "description": "从现金流折现到风险定价，比较融资方式，推导债券和期权价格。",
+    "sources": [
+      {
+        "title": "MIT OCW 15.401 Finance Theory I",
+        "author": "Andrew Lo",
+        "url": "https://ocw.mit.edu/courses/15-401-finance-theory-i-fall-2008/"
+      },
+      {
+        "title": "OpenStax Principles of Finance",
+        "author": "OpenStax",
+        "url": "https://openstax.org/details/books/principles-finance"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/econ-corporate-asset-pricing.zip",
+    "sizeKb": 6.62
+  },
+  {
+    "id": "biomed-molecular-cell",
+    "name": "细胞生物学与分子生物学",
+    "version": "1.0.0",
+    "discipline": "biomed",
+    "description": "沿膜运输、遗传信息传递和细胞信号三条线索，解释细胞分裂与遗传现象。",
+    "sources": [
+      {
+        "title": "OpenStax Biology 2e",
+        "author": "OpenStax",
+        "url": "https://openstax.org/details/books/biology-2e"
+      },
+      {
+        "title": "MIT OCW 7.016 Introductory Biology",
+        "author": "Barbara Imperiali, Adam Martin",
+        "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/biomed-molecular-cell.zip",
+    "sizeKb": 7.95
+  },
+  {
+    "id": "biomed-biochem-physiology",
+    "name": "生物化学与人体生理学",
+    "version": "1.0.0",
+    "discipline": "biomed",
+    "description": "从蛋白质结构和酶促反应讲到能量代谢、膜电位与循环、呼吸和肾脏调节。",
+    "sources": [
+      {
+        "title": "OpenStax Anatomy and Physiology 2e",
+        "author": "OpenStax",
+        "url": "https://openstax.org/details/books/anatomy-and-physiology-2e"
+      },
+      {
+        "title": "MIT OCW 7.05 General Biochemistry",
+        "author": "Michael Yaffe, Matthew Vander Heiden",
+        "url": "https://ocw.mit.edu/courses/7-05-general-biochemistry-spring-2020/"
+      }
+    ],
+    "downloadUrl": "https://raw.githubusercontent.com/aries444444/QuickStart/main/skill-packs/biomed-biochem-physiology.zip",
+    "sizeKb": 7.92
   }
 ]

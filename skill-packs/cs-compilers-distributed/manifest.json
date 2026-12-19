@@ -1,0 +1,19 @@
+{
+  "id": "cs-compilers-distributed",
+  "name": "编译原理与分布式系统",
+  "version": "1.0.0",
+  "discipline": "cs",
+  "description": "沿语法树和控制流图追踪程序变换，按消息顺序检验副本一致性、事务提交与故障恢复。",
+  "sources": [
+    {
+      "title": "MIT 6.5840 Distributed Systems",
+      "author": "Massachusetts Institute of Technology",
+      "url": "https://pdos.csail.mit.edu/6.824/"
+    },
+    {
+      "title": "Stanford CS143 Compilers",
+      "author": "Stanford University",
+      "url": "https://web.stanford.edu/class/cs143/"
+    }
+  ]
+}

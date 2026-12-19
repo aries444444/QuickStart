@@ -1,0 +1,19 @@
+{
+  "id": "biomed-molecular-cell",
+  "name": "细胞生物学与分子生物学",
+  "version": "1.0.0",
+  "discipline": "biomed",
+  "description": "沿膜运输、遗传信息传递和细胞信号三条线索，解释细胞分裂与遗传现象。",
+  "sources": [
+    {
+      "title": "OpenStax Biology 2e",
+      "author": "OpenStax",
+      "url": "https://openstax.org/details/books/biology-2e"
+    },
+    {
+      "title": "MIT OCW 7.016 Introductory Biology",
+      "author": "Barbara Imperiali, Adam Martin",
+      "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/"
+    }
+  ]
+}

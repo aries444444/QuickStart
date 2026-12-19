@@ -1,0 +1,19 @@
+{
+  "id": "physics-thermodynamics-statmech",
+  "name": "热力学与统计物理",
+  "version": "1.0.0",
+  "discipline": "physics",
+  "description": "从热机效率和相平衡到系综与量子统计，比较伊辛模型的平均场近似和精确解。",
+  "sources": [
+    {
+      "title": "MIT OCW 8.044 Statistical Physics I",
+      "author": "Thomas Greytak",
+      "url": "https://ocw.mit.edu/courses/8-044-statistical-physics-i-spring-2013/"
+    },
+    {
+      "title": "MIT OCW 8.333 Statistical Mechanics I",
+      "author": "Mehran Kardar",
+      "url": "https://ocw.mit.edu/courses/8-333-statistical-mechanics-i-statistical-mechanics-of-particles-fall-2013/"
+    }
+  ]
+}

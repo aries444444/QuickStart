@@ -1,0 +1,19 @@
+{
+  "id": "physics-quantum-mechanics",
+  "name": "量子力学",
+  "version": "1.0.0",
+  "discipline": "physics",
+  "description": "从态矢量与测量概率到束缚态、角动量和近似方法，用双自旋系统区分叠加、混合与纠缠。",
+  "sources": [
+    {
+      "title": "The Feynman Lectures on Physics Vol. III",
+      "author": "Richard P. Feynman, Robert B. Leighton, Matthew Sands",
+      "url": "https://www.feynmanlectures.caltech.edu/III_toc.html"
+    },
+    {
+      "title": "MIT OCW 8.04 Quantum Physics I",
+      "author": "Barton Zwiebach",
+      "url": "https://ocw.mit.edu/courses/8-04-quantum-physics-i-spring-2016/"
+    }
+  ]
+}
