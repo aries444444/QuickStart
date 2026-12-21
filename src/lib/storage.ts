@@ -5,6 +5,7 @@ import type {
   DocumentAnnotation,
   DocumentReadingState,
   HighlightColor,
+  WorkspaceSessionState,
 } from '../types'
 
 const KEYS = {
@@ -14,6 +15,7 @@ const KEYS = {
   docOverrides: 'quickstart:doc-overrides:v1',
   courseNotes: 'quickstart:course-notes:v1',
   readingState: 'quickstart:reading-state:v1',
+  workspaceSession: 'quickstart:workspace-session:v1',
 }
 
 const LEGACY_FLOATING_TEXT_KEY = 'quickstart:floating-note:text:v1'
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   downloadDir: '',
   rememberReadingState: true,
+  closeToTray: false,
   backendUrl: 'http://localhost:8000',
   preferBackend: false,
   translationProvider: 'free-google',
@@ -228,6 +231,42 @@ export function saveDocumentReadingState(
 export function clearAllReadingStates(): void {
   try {
     localStorage.removeItem(KEYS.readingState)
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadWorkspaceSession(): WorkspaceSessionState | null {
+  try {
+    const raw = localStorage.getItem(KEYS.workspaceSession)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<WorkspaceSessionState>
+    if (!parsed || typeof parsed !== 'object' || !parsed.activeView) return null
+    return {
+      activeView: parsed.activeView,
+      activeFolderId: typeof parsed.activeFolderId === 'string' ? parsed.activeFolderId : '',
+      openTabDocIds: Array.isArray(parsed.openTabDocIds)
+        ? parsed.openTabDocIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+export function saveWorkspaceSession(
+  session: Omit<WorkspaceSessionState, 'updatedAt'>,
+): void {
+  saveJson<WorkspaceSessionState>(KEYS.workspaceSession, {
+    ...session,
+    updatedAt: new Date().toISOString(),
+  })
+}
+
+export function clearWorkspaceSession(): void {
+  try {
+    localStorage.removeItem(KEYS.workspaceSession)
   } catch {
     // Ignore
   }

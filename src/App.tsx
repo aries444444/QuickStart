@@ -71,18 +71,21 @@ import {
   updateUploadedDocumentMeta,
 } from './lib/localDb'
 import {
+  clearWorkspaceSession,
   getDocumentReadingState,
   loadAnnotationsMap,
   loadCourseNotes,
   loadDocOverrides,
   loadFolders,
   loadSettings,
+  loadWorkspaceSession,
   saveAnnotationsMap,
   saveCourseNotes,
   saveDocOverrides,
   saveDocumentReadingState,
   saveFolders,
   saveSettings,
+  saveWorkspaceSession,
   slugify,
   type DocOverride,
 } from './lib/storage'
@@ -226,6 +229,7 @@ export function App() {
   const [documents, setDocuments] = useState<DocumentItem[]>([])
   const [openTabs, setOpenTabs] = useState<OpenDocumentTab[]>([])
   const [localFileMap, setLocalFileMap] = useState<Record<string, File>>({})
+  const [sessionHydrated, setSessionHydrated] = useState(false)
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
 
@@ -234,6 +238,10 @@ export function App() {
     document.documentElement.dataset.theme = theme
     void getDesktopBridge()?.setTheme?.(theme)
   }, [settings.theme])
+
+  useEffect(() => {
+    void getDesktopBridge()?.setCloseToTray?.(Boolean(settings.closeToTray))
+  }, [settings.closeToTray])
   const [annotationsMap, setAnnotationsMap] = useState<Record<string, DocumentAnnotation[]>>(() =>
     loadAnnotationsMap(),
   )
@@ -328,8 +336,44 @@ export function App() {
           subPath: overrides[d.id]?.subPath ?? d.subPath ?? '',
         }))
 
+      const allDocs = [...validRestoredDocs, ...bundledDocs]
       setLocalFileMap(restored.fileMap)
-      setDocuments([...validRestoredDocs, ...bundledDocs])
+      setDocuments(allDocs)
+
+      if (settings.rememberReadingState) {
+        const savedSession = loadWorkspaceSession()
+        if (savedSession) {
+          if (savedSession.activeFolderId && validFolderIds.has(savedSession.activeFolderId)) {
+            setActiveFolderId(savedSession.activeFolderId)
+          }
+          const docMap = new Map(allDocs.map((d) => [d.id, d]))
+          const restoredTabs: OpenDocumentTab[] = []
+          for (const docId of savedSession.openTabDocIds) {
+            const doc = docMap.get(docId)
+            if (doc) {
+              restoredTabs.push({ docId: doc.id, title: doc.title, kind: doc.kind })
+            }
+          }
+          if (restoredTabs.length > 0) {
+            setOpenTabs(restoredTabs)
+          }
+          if (savedSession.activeView.type === 'doc') {
+            const targetDoc = docMap.get(savedSession.activeView.docId)
+            if (targetDoc) {
+              if (!restoredTabs.some((t) => t.docId === targetDoc.id)) {
+                setOpenTabs((prev) => [
+                  ...prev,
+                  { docId: targetDoc.id, title: targetDoc.title, kind: targetDoc.kind },
+                ])
+              }
+              setActiveView({ type: 'doc', docId: targetDoc.id })
+            }
+          } else {
+            setActiveView(savedSession.activeView)
+          }
+        }
+      }
+      setSessionHydrated(true)
 
       if (settings.preferBackend) {
         checkBackendHealth(settings.backendUrl).then(setBackendHealth)
@@ -339,6 +383,19 @@ export function App() {
     init()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!sessionHydrated) return
+    if (!settings.rememberReadingState) {
+      clearWorkspaceSession()
+      return
+    }
+    saveWorkspaceSession({
+      activeView,
+      activeFolderId,
+      openTabDocIds: openTabs.map((t) => t.docId),
+    })
+  }, [sessionHydrated, settings.rememberReadingState, activeView, activeFolderId, openTabs])
 
   const currentDocId = activeView.type === 'doc' ? activeView.docId : null
   useEffect(() => {

@@ -58,6 +58,7 @@ interface DesktopBridge {
     rate?: number
   }) => Promise<{ ok: boolean; audioBase64?: string; mimeType?: string; error?: string }>
   setTheme?: (theme: 'dark' | 'light') => Promise<{ ok: boolean }>
+  setCloseToTray?: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>
   fetchUrlText?: (url: string) => Promise<{ ok: boolean; text?: string; error?: string }>
   fetchUrlBase64?: (
     url: string,

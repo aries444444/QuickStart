@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('quickstartDesktop', {
   mcpStatuses: () => ipcRenderer.invoke('quickstart:mcp-statuses'),
   ttsSynthesize: (payload) => ipcRenderer.invoke('quickstart:tts-synthesize', payload),
   setTheme: (theme) => ipcRenderer.invoke('quickstart:set-theme', theme),
+  setCloseToTray: (enabled) => ipcRenderer.invoke('quickstart:set-close-to-tray', enabled),
   fetchUrlText: (url) => ipcRenderer.invoke('quickstart:fetch-url-text', url),
   fetchUrlBase64: (url) => ipcRenderer.invoke('quickstart:fetch-url-base64', url),
   connectorArxivSearch: (payload) => ipcRenderer.invoke('quickstart:connector-arxiv-search', payload),

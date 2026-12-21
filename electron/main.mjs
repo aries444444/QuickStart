@@ -1,4 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, session, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  net,
+  session,
+  shell,
+  Tray,
+} from 'electron'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -68,6 +80,72 @@ let configuredDownloadDir = ''
 let ragService = null
 let mcpManager = null
 let ttsService = null
+let closeToTray = false
+let isQuitting = false
+let appTray = null
+
+function resolveIconPath() {
+  const unpacked = ICON_PATH.replace('app.asar', 'app.asar.unpacked')
+  if (fs.existsSync(unpacked)) return unpacked
+  if (fs.existsSync(ICON_PATH)) return ICON_PATH
+  return ''
+}
+
+function showMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  } else {
+    void createWindow()
+  }
+}
+
+function ensureTray() {
+  if (appTray && !appTray.isDestroyed()) return
+  const iconPath = resolveIconPath()
+  if (!iconPath) return
+  try {
+    let icon = nativeImage.createFromPath(iconPath)
+    if (!icon.isEmpty()) {
+      const size = process.platform === 'darwin' ? 18 : 16
+      icon = icon.resize({ width: size, height: size, quality: 'best' })
+    }
+    appTray = new Tray(icon)
+    appTray.setToolTip('QuickStart')
+    appTray.setContextMenu(
+      Menu.buildFromTemplate([
+        {
+          label: '显示 QuickStart',
+          click: () => showMainWindow(),
+        },
+        { type: 'separator' },
+        {
+          label: '退出 QuickStart',
+          click: () => {
+            isQuitting = true
+            app.quit()
+          },
+        },
+      ]),
+    )
+    appTray.on('click', () => showMainWindow())
+    appTray.on('double-click', () => showMainWindow())
+  } catch (err) {
+    log(`ensureTray failed: ${err?.message || err}`)
+  }
+}
+
+function destroyTray() {
+  if (appTray && !appTray.isDestroyed()) {
+    try {
+      appTray.destroy()
+    } catch {
+      // Ignore tray destroy error
+    }
+  }
+  appTray = null
+}
 
 function getTtsService() {
   if (!ttsService) {
@@ -186,6 +264,16 @@ function registerIpcHandlers() {
     } catch {
       return { ok: false }
     }
+  })
+
+  ipcMain.handle('quickstart:set-close-to-tray', async (_, enabled) => {
+    closeToTray = Boolean(enabled)
+    if (closeToTray) {
+      ensureTray()
+    } else {
+      destroyTray()
+    }
+    return { ok: true, enabled: closeToTray }
   })
 
   ipcMain.handle('quickstart:fetch-url-text', async (_, url) => {
@@ -692,7 +780,7 @@ async function createWindow() {
             },
           }),
       show: true,
-      ...(fs.existsSync(ICON_PATH) ? { icon: ICON_PATH } : {}),
+      ...(resolveIconPath() ? { icon: resolveIconPath() } : {}),
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true,
@@ -706,6 +794,14 @@ async function createWindow() {
         shell.openExternal(url)
       }
       return { action: 'deny' }
+    })
+
+    mainWindow.on('close', (event) => {
+      if (closeToTray && !isQuitting) {
+        event.preventDefault()
+        ensureTray()
+        mainWindow.hide()
+      }
     })
 
     mainWindow.on('closed', () => {
@@ -730,13 +826,7 @@ if (!gotSingleInstanceLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.show()
-      mainWindow.focus()
-    } else {
-      createWindow()
-    }
+    showMainWindow()
   })
 
   app.whenReady().then(() => {
@@ -746,6 +836,8 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('before-quit', () => {
+    isQuitting = true
+    destroyTray()
     if (ragService) void ragService.unload()
     if (mcpManager) void mcpManager.shutdownAll()
   })
@@ -767,8 +859,6 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
-    }
+    showMainWindow()
   })
 }

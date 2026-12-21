@@ -111,12 +111,27 @@ export interface DocumentReadingState {
   updatedAt: string
 }
 
+export type PersistedActiveView =
+  | { type: 'dashboard' }
+  | { type: 'library' }
+  | { type: 'manual' }
+  | { type: 'settings' }
+  | { type: 'doc'; docId: string }
+
+export interface WorkspaceSessionState {
+  activeView: PersistedActiveView
+  activeFolderId: string
+  openTabDocIds: string[]
+  updatedAt: string
+}
+
 export type AppTheme = 'dark' | 'light'
 
 export interface AppSettings {
   theme: AppTheme
   downloadDir: string
   rememberReadingState: boolean
+  closeToTray: boolean
   backendUrl: string
   preferBackend: boolean
   translationProvider: TranslationProvider

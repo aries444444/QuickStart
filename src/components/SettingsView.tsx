@@ -14,7 +14,12 @@ import {
 } from 'lucide-react'
 import { AiModelConfigFields } from './AiModelConfigFields'
 import { getDesktopBridge, openDownloadFolder, pickDownloadFolder } from '../lib/export'
-import { clearAllReadingStates, loadReadingStateMap } from '../lib/storage'
+import {
+  clearAllReadingStates,
+  clearWorkspaceSession,
+  loadReadingStateMap,
+  loadWorkspaceSession,
+} from '../lib/storage'
 import { BUILTIN_TOOLS } from '../services/registry'
 import type { AppSettings, BackendHealth } from '../types'
 
@@ -38,6 +43,9 @@ export function SettingsView({
   )
   const [savedHistoryCount, setSavedHistoryCount] = useState<number>(
     () => Object.keys(loadReadingStateMap()).length,
+  )
+  const [hasSavedSession, setHasSavedSession] = useState<boolean>(
+    () => loadWorkspaceSession() !== null,
   )
   const isDesktop = Boolean(getDesktopBridge()?.isDesktop)
 
@@ -165,23 +173,49 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* Reading State Memory Setting */}
+            {/* Background Running & Browsing State */}
             <div className="space-y-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
               <div className="flex items-center justify-between border-b border-zinc-800/80 pb-4">
                 <div className="flex items-center gap-2">
                   <History className="h-4 w-4 text-zinc-400" />
-                  <h2 className="text-sm font-semibold text-zinc-100">文件阅读历史状态</h2>
+                  <h2 className="text-sm font-semibold text-zinc-100">后台运行与浏览状态</h2>
                 </div>
                 <span className="text-[11px] text-zinc-500">已记录 {savedHistoryCount} 份文件</span>
               </div>
 
+              <label
+                className={`flex items-center justify-between gap-4 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-4 py-3 ${
+                  isDesktop ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                }`}
+              >
+                <div>
+                  <p className="text-xs font-medium text-zinc-100">
+                    关闭窗口时隐藏到系统托盘
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-500">
+                    {isDesktop
+                      ? '点击关闭按钮后留在后台运行，保留当前页面、标签页和音乐播放，点击托盘图标即可恢复；右键托盘图标可彻底退出。'
+                      : '仅桌面端支持后台驻留托盘。'}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isDesktop}
+                  checked={Boolean(settings.closeToTray)}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, closeToTray: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 rounded border-zinc-700 bg-zinc-900"
+                />
+              </label>
+
               <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-4 py-3">
                 <div>
                   <p className="text-xs font-medium text-zinc-100">
-                    保留每个文件的上次阅读位置
+                    保留浏览状态与阅读位置
                   </p>
                   <p className="mt-0.5 text-[11px] text-zinc-500">
-                    下次打开同一文件时自动回到上次停留的页码、滚动位置与缩放比例。
+                    重新打开软件时自动恢复上次打开的标签页、所在页面，以及每份文件的页码、滚动位置与缩放比例。
                   </p>
                 </div>
                 <input
@@ -197,15 +231,17 @@ export function SettingsView({
               <div className="flex items-center justify-end">
                 <button
                   type="button"
-                  disabled={savedHistoryCount === 0}
+                  disabled={savedHistoryCount === 0 && !hasSavedSession}
                   onClick={() => {
                     clearAllReadingStates()
+                    clearWorkspaceSession()
                     setSavedHistoryCount(0)
+                    setHasSavedSession(false)
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-35"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  清除全部阅读位置记录
+                  清除浏览与阅读记录
                 </button>
               </div>
             </div>
