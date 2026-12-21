@@ -34,7 +34,7 @@ export interface LocalAudioTrack {
   addedAt: string
 }
 
-export type MusicLoopMode = 'list' | 'single'
+export type MusicLoopMode = 'order' | 'list' | 'single'
 
 export interface MusicBoxState {
   ambientId: AmbientPresetId | null
@@ -47,6 +47,10 @@ export interface MusicBoxState {
   trackCurrentTime: number
   trackDuration: number
   loopMode: MusicLoopMode
+  /** Most recently played item keys: 'ambient:<id>' or 'track:<id>' */
+  recentKeys: string[]
+  /** Currently focused playback item key: 'ambient:<id>' or 'track:<id>' */
+  activeItemKey: string | null
 }
 
 const PREFS_KEY = 'qs_music_box_prefs_v1'
@@ -135,24 +139,38 @@ async function dbLoadTrackBlob(trackId: string): Promise<Blob | null> {
   }
 }
 
-function loadPrefs(): { ambientVolume: number; trackVolume: number; loopMode: MusicLoopMode } {
+function loadPrefs(): {
+  ambientVolume: number
+  trackVolume: number
+  loopMode: MusicLoopMode
+  recentKeys: string[]
+} {
   try {
     const raw = localStorage.getItem(PREFS_KEY)
-    if (!raw) return { ambientVolume: 0.45, trackVolume: 0.65, loopMode: 'list' }
+    if (!raw) return { ambientVolume: 0.45, trackVolume: 0.65, loopMode: 'list', recentKeys: [] }
     const p = JSON.parse(raw) as Partial<{
       ambientVolume: number
       trackVolume: number
       loopMode: MusicLoopMode
+      recentKeys: string[]
     }>
+    const loopMode: MusicLoopMode =
+      p.loopMode === 'single' || p.loopMode === 'order' || p.loopMode === 'list'
+        ? p.loopMode
+        : 'list'
+    const recentKeys = Array.isArray(p.recentKeys)
+      ? p.recentKeys.filter((k): k is string => typeof k === 'string').slice(0, 30)
+      : []
     return {
       ambientVolume:
         typeof p.ambientVolume === 'number' ? Math.max(0, Math.min(1, p.ambientVolume)) : 0.45,
       trackVolume:
         typeof p.trackVolume === 'number' ? Math.max(0, Math.min(1, p.trackVolume)) : 0.65,
-      loopMode: p.loopMode === 'single' ? 'single' : 'list',
+      loopMode,
+      recentKeys,
     }
   } catch {
-    return { ambientVolume: 0.45, trackVolume: 0.65, loopMode: 'list' }
+    return { ambientVolume: 0.45, trackVolume: 0.65, loopMode: 'list', recentKeys: [] }
   }
 }
 
@@ -160,6 +178,7 @@ function savePrefs(prefs: {
   ambientVolume: number
   trackVolume: number
   loopMode: MusicLoopMode
+  recentKeys: string[]
 }): void {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
@@ -252,7 +271,22 @@ class MusicBoxController {
       trackCurrentTime: 0,
       trackDuration: 0,
       loopMode: prefs.loopMode,
+      recentKeys: prefs.recentKeys,
+      activeItemKey: prefs.recentKeys[0] ?? null,
     }
+  }
+
+  private persistPrefs(): void {
+    savePrefs({
+      ambientVolume: this.state.ambientVolume,
+      trackVolume: this.state.trackVolume,
+      loopMode: this.state.loopMode,
+      recentKeys: this.state.recentKeys,
+    })
+  }
+
+  private recordRecent(key: string): string[] {
+    return [key, ...this.state.recentKeys.filter((k) => k !== key)].slice(0, 30)
   }
 
   getState(): MusicBoxState {
@@ -472,7 +506,20 @@ class MusicBoxController {
       this.stopAmbient()
       return
     }
-    this.state = { ...this.state, ambientId: presetId, ambientPlaying: true }
+    if (this.state.trackPlaying && this.audioEl) {
+      this.audioEl.pause()
+    }
+    const key = `ambient:${presetId}`
+    const recentKeys = this.recordRecent(key)
+    this.state = {
+      ...this.state,
+      ambientId: presetId,
+      ambientPlaying: true,
+      trackPlaying: false,
+      activeItemKey: key,
+      recentKeys,
+    }
+    this.persistPrefs()
     this.startAmbientGraph(presetId)
     this.emit()
   }
@@ -502,11 +549,7 @@ class MusicBoxController {
     if (this.ambientGain && this.audioCtx && this.state.ambientPlaying) {
       this.ambientGain.gain.setTargetAtTime(clamped * 0.7, this.audioCtx.currentTime, 0.04)
     }
-    savePrefs({
-      ambientVolume: clamped,
-      trackVolume: this.state.trackVolume,
-      loopMode: this.state.loopMode,
-    })
+    this.persistPrefs()
     this.emit()
   }
 
@@ -536,6 +579,15 @@ class MusicBoxController {
         if (this.state.loopMode === 'single') {
           el.currentTime = 0
           void el.play().catch(() => undefined)
+        } else if (this.state.loopMode === 'order') {
+          const list = this.state.tracks
+          const idx = list.findIndex((t) => t.id === this.state.activeTrackId)
+          if (idx >= 0 && idx < list.length - 1) {
+            void this.playTrack(list[idx + 1].id)
+          } else {
+            this.state = { ...this.state, trackPlaying: false }
+            this.emit()
+          }
         } else {
           void this.playNextTrack()
         }
@@ -584,38 +636,49 @@ class MusicBoxController {
       tracks: [...this.state.tracks, ...added],
     }
     this.emit()
-
-    // Automatically start the first uploaded track if nothing is playing yet
-    if (!this.state.activeTrackId && added[0]) {
-      await this.playTrack(added[0].id)
-    }
     return added
   }
 
   async removeTrack(trackId: string): Promise<void> {
     await dbDeleteTrack(trackId)
     const remaining = this.state.tracks.filter((t) => t.id !== trackId)
+    const key = `track:${trackId}`
+    const recentKeys = this.state.recentKeys.filter((k) => k !== key)
     if (this.state.activeTrackId === trackId) {
       this.stopTrack()
       this.state = {
         ...this.state,
         tracks: remaining,
         activeTrackId: null,
+        activeItemKey: this.state.activeItemKey === key ? null : this.state.activeItemKey,
+        recentKeys,
         trackCurrentTime: 0,
         trackDuration: 0,
       }
     } else {
-      this.state = { ...this.state, tracks: remaining }
+      this.state = {
+        ...this.state,
+        tracks: remaining,
+        activeItemKey: this.state.activeItemKey === key ? null : this.state.activeItemKey,
+        recentKeys,
+      }
     }
+    this.persistPrefs()
     this.emit()
   }
 
   async playTrack(trackId: string): Promise<void> {
     const el = this.ensureAudioElement()
+    const key = `track:${trackId}`
     if (this.state.activeTrackId === trackId && el.src) {
       if (this.state.trackPlaying) {
         el.pause()
       } else {
+        if (this.state.ambientPlaying) this.stopAmbient()
+        const recentKeys = this.recordRecent(key)
+        this.state = { ...this.state, activeItemKey: key, recentKeys }
+        this.persistPrefs()
+        this.emit()
         await el.play().catch(() => undefined)
       }
       return
@@ -623,6 +686,8 @@ class MusicBoxController {
 
     const blob = await dbLoadTrackBlob(trackId)
     if (!blob) return
+
+    if (this.state.ambientPlaying) this.stopAmbient()
 
     if (this.currentObjectUrl) {
       URL.revokeObjectURL(this.currentObjectUrl)
@@ -632,12 +697,16 @@ class MusicBoxController {
     this.currentObjectUrl = url
     el.src = url
     el.volume = this.state.trackVolume
+    const recentKeys = this.recordRecent(key)
     this.state = {
       ...this.state,
       activeTrackId: trackId,
+      activeItemKey: key,
+      recentKeys,
       trackCurrentTime: 0,
       trackDuration: 0,
     }
+    this.persistPrefs()
     this.emit()
     await el.play().catch(() => undefined)
   }
@@ -700,23 +769,93 @@ class MusicBoxController {
     const clamped = Math.max(0, Math.min(1, vol))
     this.state = { ...this.state, trackVolume: clamped }
     if (this.audioEl) this.audioEl.volume = clamped
-    savePrefs({
-      ambientVolume: this.state.ambientVolume,
-      trackVolume: clamped,
-      loopMode: this.state.loopMode,
-    })
+    this.persistPrefs()
     this.emit()
   }
 
   toggleLoopMode(): void {
-    const next: MusicLoopMode = this.state.loopMode === 'list' ? 'single' : 'list'
+    const order: MusicLoopMode[] = ['order', 'list', 'single']
+    const idx = order.indexOf(this.state.loopMode)
+    const next = order[(idx + 1) % order.length]
     this.state = { ...this.state, loopMode: next }
-    savePrefs({
-      ambientVolume: this.state.ambientVolume,
-      trackVolume: this.state.trackVolume,
-      loopMode: next,
-    })
+    this.persistPrefs()
     this.emit()
+  }
+
+  playItemByKey(key: string): void {
+    if (key.startsWith('ambient:')) {
+      const id = key.slice('ambient:'.length) as AmbientPresetId
+      if (AMBIENT_PRESETS.some((p) => p.id === id)) {
+        this.toggleAmbient(id)
+      }
+    } else if (key.startsWith('track:')) {
+      const id = key.slice('track:'.length)
+      void this.playTrack(id)
+    }
+  }
+
+  toggleActivePlayback(): void {
+    if (this.state.ambientPlaying) {
+      this.stopAmbient()
+      return
+    }
+    if (this.state.trackPlaying && this.audioEl) {
+      this.audioEl.pause()
+      return
+    }
+    const key = this.state.activeItemKey || this.state.recentKeys[0]
+    if (key) {
+      if (key.startsWith('ambient:')) {
+        const id = key.slice('ambient:'.length) as AmbientPresetId
+        if (AMBIENT_PRESETS.some((p) => p.id === id)) {
+          this.toggleAmbient(id)
+          return
+        }
+      } else if (key.startsWith('track:')) {
+        const id = key.slice('track:'.length)
+        if (this.state.tracks.some((t) => t.id === id)) {
+          void this.playTrack(id)
+          return
+        }
+      }
+    }
+    if (this.state.tracks[0]) {
+      void this.playTrack(this.state.tracks[0].id)
+    } else {
+      this.toggleAmbient(AMBIENT_PRESETS[0].id)
+    }
+  }
+
+  playNextInContext(): void {
+    const activeKey = this.state.activeItemKey
+    if (activeKey?.startsWith('ambient:') || this.state.tracks.length === 0) {
+      const currId = (activeKey?.replace('ambient:', '') || this.state.ambientId) as AmbientPresetId | null
+      const idx = AMBIENT_PRESETS.findIndex((p) => p.id === currId)
+      const next = AMBIENT_PRESETS[(idx + 1 + AMBIENT_PRESETS.length) % AMBIENT_PRESETS.length]
+      if (next) this.toggleAmbient(next.id)
+      return
+    }
+    void this.playNextTrack()
+  }
+
+  playPrevInContext(): void {
+    const activeKey = this.state.activeItemKey
+    if (activeKey?.startsWith('ambient:') || this.state.tracks.length === 0) {
+      const currId = (activeKey?.replace('ambient:', '') || this.state.ambientId) as AmbientPresetId | null
+      const idx = AMBIENT_PRESETS.findIndex((p) => p.id === currId)
+      const prev = AMBIENT_PRESETS[(idx - 1 + AMBIENT_PRESETS.length) % AMBIENT_PRESETS.length]
+      if (prev) this.toggleAmbient(prev.id)
+      return
+    }
+    void this.playPrevTrack()
+  }
+
+  setActiveVolume(vol: number): void {
+    if (this.state.activeItemKey?.startsWith('ambient:') || this.state.ambientPlaying) {
+      this.setAmbientVolume(vol)
+    } else {
+      this.setTrackVolume(vol)
+    }
   }
 
   pauseAll(): void {

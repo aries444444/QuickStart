@@ -1,19 +1,24 @@
-import { useState } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import {
   CheckCircle2,
   FolderOpen,
   FolderOutput,
   History,
+  Music,
+  Pause,
+  Play,
   Plug,
   RefreshCw,
   RotateCcw,
   Server,
   SlidersHorizontal,
   Trash2,
+  Upload,
   XCircle,
 } from 'lucide-react'
 import { AiModelConfigFields } from './AiModelConfigFields'
 import { getDesktopBridge, openDownloadFolder, pickDownloadFolder } from '../lib/export'
+import { musicBox } from '../lib/musicBox'
 import {
   clearAllReadingStates,
   clearWorkspaceSession,
@@ -47,7 +52,32 @@ export function SettingsView({
   const [hasSavedSession, setHasSavedSession] = useState<boolean>(
     () => loadWorkspaceSession() !== null,
   )
+  const [musicUploading, setMusicUploading] = useState(false)
+  const [musicUploadNotice, setMusicUploadNotice] = useState<string | null>(null)
+  const musicInputRef = useRef<HTMLInputElement>(null)
+  const musicState = useSyncExternalStore(
+    (cb) => musicBox.subscribe(cb),
+    () => musicBox.getState(),
+  )
   const isDesktop = Boolean(getDesktopBridge()?.isDesktop)
+
+  const handleUploadMusic = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0) return
+    setMusicUploading(true)
+    setMusicUploadNotice(null)
+    try {
+      const added = await musicBox.addLocalTracks(files)
+      if (added.length === 0) {
+        setMusicUploadNotice('未识别到支持的音频文件')
+      }
+    } catch {
+      setMusicUploadNotice('导入音频失败，请重试')
+    } finally {
+      setMusicUploading(false)
+      e.target.value = ''
+    }
+  }
 
   const tabs = [
     { id: 'general', label: '常规与导出', icon: FolderOutput },
@@ -244,6 +274,90 @@ export function SettingsView({
                   清除浏览与阅读记录
                 </button>
               </div>
+            </div>
+
+            {/* Local Music Library Management */}
+            <div className="space-y-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-4">
+                <div className="flex items-center gap-2">
+                  <Music className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">本地音乐列表</h2>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] text-zinc-500">
+                    已上传 {musicState.tracks.length} 首
+                  </span>
+                  <button
+                    type="button"
+                    disabled={musicUploading}
+                    onClick={() => musicInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {musicUploading ? '导入中...' : '上传音乐'}
+                  </button>
+                  <input
+                    ref={musicInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac,.opus"
+                    multiple
+                    onChange={handleUploadMusic}
+                    className="hidden"
+                  />
+                </div>
+              </div>
+
+              {musicUploadNotice && (
+                <p className="text-xs text-amber-300">{musicUploadNotice}</p>
+              )}
+
+              {musicState.tracks.length === 0 ? (
+                <p className="py-4 text-center text-xs text-zinc-500">
+                  尚未上传音乐，支持 mp3、wav、flac、m4a 等常见音频格式；上传后会同步出现在顶栏播放列表中。
+                </p>
+              ) : (
+                <div className="max-h-60 divide-y divide-zinc-800/70 overflow-y-auto rounded-lg border border-zinc-800/80 bg-zinc-950/60">
+                  {musicState.tracks.map((track) => {
+                    const isPlayingTrack =
+                      musicState.trackPlaying && musicState.activeTrackId === track.id
+                    const sizeMb = (track.sizeBytes / (1024 * 1024)).toFixed(1)
+                    return (
+                      <div
+                        key={track.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void musicBox.playTrack(track.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-zinc-200 transition hover:text-white"
+                        >
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900 text-zinc-300">
+                            {isPlayingTrack ? (
+                              <Pause className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                              <Play className="h-3 w-3" />
+                            )}
+                          </span>
+                          <span className="truncate font-medium" title={track.fileName}>
+                            {track.title}
+                          </span>
+                        </button>
+                        <span className="shrink-0 font-mono text-[11px] text-zinc-500">
+                          {sizeMb} MB
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void musicBox.removeTrack(track.id)}
+                          className="rounded-md p-1.5 text-zinc-500 transition hover:bg-zinc-800 hover:text-rose-300"
+                          title="删除"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
             </>
           )}
