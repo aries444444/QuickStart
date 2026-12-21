@@ -12,6 +12,8 @@ import {
 } from 'lucide-react'
 import { getDesktopBridge } from '../lib/export'
 import { PORTAL_MODULES, type PortalModuleDefinition } from '../services/modules'
+import { MusicBoxButton } from './MusicBoxPopover'
+import { QuickStartLogo } from './QuickStartLogo'
 import { StudyHeatmap } from './StudyHeatmap'
 import type {
   CourseFolder,
@@ -75,7 +77,7 @@ export function DashboardView({
     <div className="flex min-h-screen flex-col bg-[#0c0e12] text-zinc-100">
       {/* Minimalist Top Bar (integrated dark frameless titlebar on desktop) */}
       <header
-        className={`qs-titlebar-drag flex h-12 items-center justify-between border-b border-zinc-800/90 bg-[#090b0f] ${
+        className={`qs-titlebar-drag sticky top-0 z-30 flex h-12 items-center justify-between border-b border-zinc-800/90 bg-[#090b0f] ${
           getDesktopBridge()?.isDesktop
             ? getDesktopBridge()?.platform === 'darwin'
               ? 'pl-[80px] pr-5'
@@ -84,15 +86,17 @@ export function DashboardView({
         }`}
       >
         <div className="flex items-center gap-2.5">
-          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-100 text-[11px] font-bold text-zinc-950">
-            Q
-          </div>
+          <QuickStartLogo size={24} className="shrink-0 text-zinc-100" />
           <span className="text-sm font-semibold tracking-tight text-zinc-100">QuickStart</span>
           <span className="text-zinc-700">/</span>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
             <LayoutDashboard className="h-3.5 w-3.5" />
             Dashboard
           </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <MusicBoxButton />
         </div>
       </header>
 

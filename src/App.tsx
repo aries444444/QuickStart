@@ -7,7 +7,6 @@ import {
   FileText,
   FolderOpen,
   Image as ImageIcon,
-  LayoutDashboard,
   Presentation,
   Settings,
   Sparkles,
@@ -22,6 +21,8 @@ import {
 } from './api/client'
 import { CreateCourseModal, SUPPORTED_EXTENSIONS } from './components/CreateCourseModal'
 import { DashboardView } from './components/DashboardView'
+import { MusicBoxButton } from './components/MusicBoxPopover'
+import { QuickStartLogo } from './components/QuickStartLogo'
 import {
   hasSeenOnboarding,
   markOnboardingSeen,
@@ -1317,10 +1318,10 @@ export function App() {
           {/* Return to Dashboard */}
           <button
             onClick={() => setActiveView({ type: 'dashboard' })}
-            className="mb-1.5 mr-1 flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
+            className="mb-1.5 mr-1 flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-800/80 bg-zinc-900/70 px-2 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
             title="返回 Dashboard"
           >
-            <LayoutDashboard className="h-3.5 w-3.5" />
+            <QuickStartLogo size={16} className="shrink-0 text-zinc-100" />
             <span className="hidden sm:inline">Dashboard</span>
           </button>
 
@@ -1375,8 +1376,10 @@ export function App() {
           })}
         </div>
 
-        {/* Right Parallel Core Modules: AI Tutor | QuickNote | Manual | Settings */}
+        {/* Right Parallel Core Modules: MusicBox | AI Tutor | QuickNote | Manual | Settings */}
         <div className="mb-1.5 ml-2 flex shrink-0 items-center gap-1.5">
+          <MusicBoxButton />
+
           <button
             onClick={toggleAgentDock}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${

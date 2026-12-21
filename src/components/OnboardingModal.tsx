@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { QuickStartLogo } from './QuickStartLogo'
 
 export const ONBOARDING_STORAGE_KEY = 'quickstart:onboarding-seen:v1'
 
@@ -61,11 +62,14 @@ export function OnboardingModal({ open, onDismiss, onOpenManual }: OnboardingMod
       >
         {/* Plain, restrained header */}
         <div className="flex items-start justify-between gap-4 border-b border-zinc-800/80 px-6 py-4">
-          <div>
-            <h2 className="text-sm font-semibold text-zinc-100">QuickStart 使用说明</h2>
-            <p className="mt-1 text-xs text-zinc-500">
-              仅首次打开时显示，后续可随时在「使用手册」中查看。
-            </p>
+          <div className="flex items-start gap-3">
+            <QuickStartLogo size={28} className="mt-0.5 shrink-0 text-zinc-100" />
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">QuickStart 使用说明</h2>
+              <p className="mt-1 text-xs text-zinc-500">
+                仅首次打开时显示，后续可随时在「使用手册」中查看。
+              </p>
+            </div>
           </div>
           <button
             type="button"
