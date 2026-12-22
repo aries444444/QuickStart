@@ -62,7 +62,7 @@
     ],
     "win": {
       "icon": "build/icon.png",
-      "signAndEditExecutable": false,
+      "signExecutable": false,
       "artifactName": "QuickStart-${version}-win-${arch}.${ext}",
       "target": [
         {
