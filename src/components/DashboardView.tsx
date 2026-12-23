@@ -13,7 +13,6 @@ import {
 import { getDesktopBridge } from '../lib/export'
 import { PORTAL_MODULES, type PortalModuleDefinition } from '../services/modules'
 import { MusicBoxButton } from './MusicBoxPopover'
-import { QuickStartLogo } from './QuickStartLogo'
 import { StudyHeatmap } from './StudyHeatmap'
 import type {
   CourseFolder,
@@ -86,7 +85,9 @@ export function DashboardView({
         }`}
       >
         <div className="flex items-center gap-2.5">
-          <QuickStartLogo size={24} className="shrink-0 text-zinc-100" />
+          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-100 text-[11px] font-bold text-zinc-950">
+            Q
+          </div>
           <span className="text-sm font-semibold tracking-tight text-zinc-100">QuickStart</span>
           <span className="text-zinc-700">/</span>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
