@@ -1126,27 +1126,27 @@ export function DocumentReader({
   const activeMeta = activeDoc ? getDocumentKindMeta(activeDoc.kind) : null
 
   return (
-    <div className="relative flex h-[calc(100vh-48px)] flex-col bg-[#0c0e12]">
+    <div className="relative flex h-[calc(100vh-48px)] min-w-0 flex-col overflow-hidden bg-[#0c0e12]">
       {/* Minimalist Production Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#111318] px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#111318] px-3 py-1.5">
         {/* Clean Course / File Breadcrumb */}
-        <div className="flex min-w-0 items-center gap-2 text-xs">
-          <span className="hidden shrink-0 rounded bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-400 sm:inline">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+          <span className="hidden shrink-0 rounded bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-400 lg:inline">
             {folderName}
           </span>
-          <span className="hidden text-zinc-600 sm:inline">/</span>
-          <span className="max-w-[220px] truncate font-medium text-zinc-100 sm:max-w-xs">
+          <span className="hidden text-zinc-600 lg:inline">/</span>
+          <span className="min-w-0 truncate font-medium text-zinc-100" title={activeDoc.title}>
             {activeDoc.title}
           </span>
           {activeMeta && (
-            <span className="hidden rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 md:inline">
+            <span className="hidden shrink-0 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 xl:inline">
               {activeMeta.label}
             </span>
           )}
         </div>
 
         {/* Center Minimalist 3-Mode Control: Browse | Translate | Annotate (+ Color Picker) */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div className="flex items-center rounded-xl border border-slate-800 bg-slate-900/90 p-0.5 text-xs">
             <button
               onClick={() => {
@@ -1227,7 +1227,7 @@ export function DocumentReader({
         </div>
 
         {/* Page, Zoom, and Annotations Sidebar Toggle */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {isEditableTextDoc && (
             <button
               type="button"

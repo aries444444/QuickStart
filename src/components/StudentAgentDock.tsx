@@ -189,7 +189,7 @@ export function StudentAgentDock({
 }: StudentAgentDockProps) {
   const [byok, setByok] = useState<ByokConfig>(() => loadByokConfig(qsSettings))
   const [subTab, setSubTab] = useState<DockSubTab>('chat')
-  const [width, setWidth] = useState<number>(380)
+  const [width, setWidth] = useState<number>(360)
 
   const [sessions, setSessions] = useState<ArchivedConversation[]>(() => loadChatArchive().sessions)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
@@ -1338,14 +1338,13 @@ export function StudentAgentDock({
     setSessions(updated.sessions)
   }
 
-  const containerClass = pinned
-    ? `relative shrink-0 ${
-        fullHeight ? 'h-screen top-0' : 'h-[calc(100vh-48px)] top-12'
-      } sticky border-l border-zinc-800/90 bg-[#0b0d12] flex flex-col text-zinc-100`
-    : 'fixed top-12 right-0 bottom-0 z-40 border-l border-zinc-800/90 bg-[#0b0d12]/98 backdrop-blur-md shadow-[-12px_0_36px_rgba(0,0,0,0.45)] flex flex-col text-zinc-100'
+  // Always dock side-by-side as a flex sibling so reader page/zoom/annotation controls are never covered
+  const containerClass = `sticky shrink-0 ${
+    fullHeight ? 'h-screen top-0' : 'h-[calc(100vh-48px)] top-12'
+  } border-l border-zinc-800/90 bg-[#0b0d12] flex flex-col text-zinc-100`
 
   return (
-    <aside className={containerClass} style={{ width: `${width}px`, maxWidth: '45vw' }}>
+    <aside className={containerClass} style={{ width: `${width}px`, maxWidth: '42vw' }}>
       {/* Left drag resize handle */}
       <div
         onMouseDown={() => {

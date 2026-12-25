@@ -147,7 +147,6 @@ export function App() {
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => !hasSeenOnboarding())
   const [floatingPadOpen, setFloatingPadOpen] = useState(false)
   const [agentDockOpen, setAgentDockOpen] = useState(false)
-  const [agentDockPinned, setAgentDockPinned] = useState(true)
 
   const toggleAgentDock = useCallback(() => {
     setAgentDockOpen((prev) => !prev)
@@ -1320,7 +1319,7 @@ export function App() {
                 pinned={true}
                 allowPin={false}
                 fullHeight
-                onTogglePin={() => setAgentDockPinned((p) => !p)}
+                onTogglePin={() => undefined}
                 onClose={() => setAgentDockOpen(false)}
                 activeFolder={currentActiveFolder}
                 documents={documents}
@@ -1518,9 +1517,9 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content + Optional Non-Intrusive Student Agent Dock */}
-      <div className="relative flex flex-1 min-w-0">
-        <main className="relative min-w-0 flex-1">
+      {/* Main Content + Side-by-Side Student Agent Dock (never overlaps reader controls) */}
+      <div className="relative flex min-w-0 flex-1 overflow-x-clip">
+        <main className="relative min-w-0 flex-1 overflow-x-hidden">
         <Suspense
           fallback={
             <div className="flex h-[calc(100vh-48px)] items-center justify-center text-xs text-zinc-500">
@@ -1588,7 +1587,7 @@ export function App() {
           const docFolder = folders.find((f) => f.id === doc.folderId)
           const isVisible = activeView.type === 'doc' && activeView.docId === tab.docId
           return (
-            <div key={tab.docId} className={isVisible ? 'block' : 'hidden'}>
+            <div key={tab.docId} className={isVisible ? 'block min-w-0 w-full' : 'hidden'}>
               <DocumentReader
                 folderName={docFolder?.name ?? '学习笔记'}
                 courseDiscipline={docFolder?.discipline ?? 'general'}
@@ -1617,8 +1616,9 @@ export function App() {
         <Suspense fallback={null}>
           <StudentAgentDock
             open={agentDockOpen}
-            pinned={agentDockPinned}
-            onTogglePin={() => setAgentDockPinned((p) => !p)}
+            pinned
+            allowPin={false}
+            onTogglePin={() => undefined}
             onClose={() => setAgentDockOpen(false)}
             activeFolder={currentActiveFolder}
             documents={documents}
