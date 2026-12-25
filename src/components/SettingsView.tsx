@@ -1,6 +1,8 @@
 import { useRef, useState, useSyncExternalStore } from 'react'
 import {
   CheckCircle2,
+  Database,
+  Download,
   FolderOpen,
   FolderOutput,
   History,
@@ -17,7 +19,19 @@ import {
   XCircle,
 } from 'lucide-react'
 import { AiModelConfigFields } from './AiModelConfigFields'
-import { getDesktopBridge, openDownloadFolder, pickDownloadFolder } from '../lib/export'
+import {
+  applyWorkspaceBackup,
+  createWorkspaceBackup,
+  formatBytesCompact,
+  measureStorageOverview,
+  parseWorkspaceBackup,
+} from '../lib/backup'
+import {
+  getDesktopBridge,
+  openDownloadFolder,
+  pickDownloadFolder,
+  saveExportFile,
+} from '../lib/export'
 import { musicBox } from '../lib/musicBox'
 import {
   clearAllReadingStates,
@@ -54,12 +68,72 @@ export function SettingsView({
   )
   const [musicUploading, setMusicUploading] = useState(false)
   const [musicUploadNotice, setMusicUploadNotice] = useState<string | null>(null)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupStatus, setBackupStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null,
+  )
+  const [storageInfo, setStorageInfo] = useState(() => measureStorageOverview())
   const musicInputRef = useRef<HTMLInputElement>(null)
+  const backupInputRef = useRef<HTMLInputElement>(null)
   const musicState = useSyncExternalStore(
     (cb) => musicBox.subscribe(cb),
     () => musicBox.getState(),
   )
   const isDesktop = Boolean(getDesktopBridge()?.isDesktop)
+
+  const handleExportBackup = async () => {
+    setBackupBusy(true)
+    setBackupStatus(null)
+    try {
+      const payload = await createWorkspaceBackup()
+      const stamp = new Date().toISOString().slice(0, 10)
+      const result = await saveExportFile({
+        fileName: `QuickStart-backup-${stamp}.json`,
+        content: JSON.stringify(payload, null, 2),
+        mimeType: 'application/json;charset=utf-8',
+        settings,
+      })
+      setBackupStatus({
+        type: 'ok',
+        text: result.savedPath
+          ? `备份已保存至 ${result.savedPath}`
+          : '备份文件已导出（不含 API Key）',
+      })
+    } catch (err) {
+      setBackupStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : '导出备份失败',
+      })
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setBackupBusy(true)
+    setBackupStatus(null)
+    try {
+      const raw = await file.text()
+      const parsed = parseWorkspaceBackup(raw)
+      const summary = await applyWorkspaceBackup(parsed)
+      setStorageInfo(measureStorageOverview())
+      setBackupStatus({
+        type: 'ok',
+        text: `已恢复 ${summary.folders} 门课程、${summary.notes} 篇笔记、${summary.annotations} 条批注与 ${summary.memories} 条长期记忆，正在刷新界面...`,
+      })
+      window.setTimeout(() => window.location.reload(), 900)
+    } catch (err) {
+      setBackupStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : '导入备份失败',
+      })
+    } finally {
+      setBackupBusy(false)
+      e.target.value = ''
+    }
+  }
 
   const handleUploadMusic = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
@@ -358,6 +432,64 @@ export function SettingsView({
                   })}
                 </div>
               )}
+            </div>
+
+            {/* Workspace Backup & Storage Overview */}
+            <div className="space-y-4 rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-4">
+                <div className="flex items-center gap-2">
+                  <Database className="h-4 w-4 text-zinc-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">数据备份与恢复</h2>
+                </div>
+                <span className="text-[11px] text-zinc-500">
+                  本地配置占用 {formatBytesCompact(storageInfo.localStorageBytes)}
+                  {storageInfo.memoryItems > 0 && storageInfo.memorySavedPercent > 0
+                    ? `，记忆已压缩节省 ${storageInfo.memorySavedPercent}%`
+                    : ''}
+                </span>
+              </div>
+
+              <p className="text-xs leading-5 text-zinc-400">
+                可一键打包导出全部课程目录、笔记、手绘草图、批注、阅读位置与长期记忆，用于换电脑或版本升级迁移。导出文件默认不包含 API Key。
+              </p>
+
+              {backupStatus && (
+                <p
+                  className={`text-xs ${
+                    backupStatus.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {backupStatus.text}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={() => void handleExportBackup()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  导出备份
+                </button>
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={() => backupInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  导入备份
+                </button>
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportBackup}
+                  className="hidden"
+                />
+              </div>
             </div>
             </>
           )}

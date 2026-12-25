@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
-  Download,
-  Edit2,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
   Highlighter,
-  Image as ImageIcon,
   Languages,
   Loader2,
   MessageSquare,
@@ -19,11 +12,8 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
-  Presentation,
   Server,
-  Sigma,
   Square,
-  Trash2,
   Volume2,
   X,
   ZoomIn,
@@ -65,15 +55,20 @@ import {
 } from '../lib/storage'
 import type { MatchedGlossaryTerm } from '../lib/glossary'
 import { translateText } from '../lib/translate'
-import { MarkdownMathView } from './MarkdownMathView'
-import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
+import { AnnotationDraftPopover } from './reader/AnnotationDraftPopover'
+import { AnnotationsSidebar } from './reader/AnnotationsSidebar'
+import {
+  HighlightedTextSurface,
+  KindIcon,
+  normalizeSelectionRects,
+} from './reader/ReaderPrimitives'
+import { type MathTextareaHandle } from './MathEnhancedTextarea'
 import type {
   AppSettings,
   BackendHealth,
   CourseDiscipline,
   DocumentAnnotation,
   DocumentItem,
-  DocumentKind,
   GlossaryEntry,
   HighlightColor,
   NormalizedRect,
@@ -130,140 +125,6 @@ interface DragBox {
   startY: number
   currentX: number
   currentY: number
-}
-
-function KindIcon({ kind, className }: { kind: DocumentKind; className?: string }) {
-  switch (kind) {
-    case 'image':
-      return <ImageIcon className={className} />
-    case 'xlsx':
-      return <FileSpreadsheet className={className} />
-    case 'pptx':
-      return <Presentation className={className} />
-    case 'markdown':
-    case 'text':
-      return <FileCode2 className={className} />
-    case 'epub':
-      return <BookOpen className={className} />
-    default:
-      return <FileText className={className} />
-  }
-}
-
-/** Merge tiny fragmented DOM client rects on the same line into crisp clean highlight bands */
-function normalizeSelectionRects(
-  clientRects: DOMRectList,
-  surfaceRect: DOMRect,
-): NormalizedRect[] {
-  const raw: NormalizedRect[] = []
-  for (let i = 0; i < clientRects.length; i++) {
-    const r = clientRects[i]
-    if (r.width < 2 || r.height < 2) continue
-    const left = Math.max(0, Math.min(1, (r.left - surfaceRect.left) / surfaceRect.width))
-    const top = Math.max(0, Math.min(1, (r.top - surfaceRect.top) / surfaceRect.height))
-    const right = Math.max(0, Math.min(1, (r.right - surfaceRect.left) / surfaceRect.width))
-    const bottom = Math.max(0, Math.min(1, (r.bottom - surfaceRect.top) / surfaceRect.height))
-    if (right - left < 0.002 || bottom - top < 0.002) continue
-    raw.push({ left, top, width: right - left, height: bottom - top })
-  }
-
-  if (raw.length <= 1) return raw
-
-  // Sort top-to-bottom, left-to-right and merge overlapping spans on the same horizontal line
-  raw.sort((a, b) => (Math.abs(a.top - b.top) < 0.008 ? a.left - b.left : a.top - b.top))
-  const merged: NormalizedRect[] = []
-  for (const r of raw) {
-    const last = merged[merged.length - 1]
-    if (
-      last &&
-      Math.abs(last.top - r.top) < 0.01 &&
-      Math.abs(last.height - r.height) < 0.015 &&
-      r.left <= last.left + last.width + 0.015
-    ) {
-      const right = Math.max(last.left + last.width, r.left + r.width)
-      const bottom = Math.max(last.top + last.height, r.top + r.height)
-      last.left = Math.min(last.left, r.left)
-      last.top = Math.min(last.top, r.top)
-      last.width = right - last.left
-      last.height = bottom - last.top
-    } else {
-      merged.push({ ...r })
-    }
-  }
-  return merged
-}
-
-/** Renders plain text / markdown source with non-destructive inline color highlights */
-function HighlightedTextSurface({
-  text,
-  annotations,
-  flashAnnotationId,
-  onClickAnnotation,
-}: {
-  text: string
-  annotations: DocumentAnnotation[]
-  flashAnnotationId: string | null
-  onClickAnnotation: (ann: DocumentAnnotation, x: number, y: number) => void
-}) {
-  const segments = useMemo(() => {
-    const withOffsets = annotations
-      .filter((a) => a.textOffset && a.textOffset.end > a.textOffset.start)
-      .sort((a, b) => a.textOffset!.start - b.textOffset!.start)
-
-    if (withOffsets.length === 0) {
-      return [{ text, ann: null as DocumentAnnotation | null }]
-    }
-
-    const out: Array<{ text: string; ann: DocumentAnnotation | null }> = []
-    let cursor = 0
-    for (const ann of withOffsets) {
-      const start = Math.max(cursor, Math.min(text.length, ann.textOffset!.start))
-      const end = Math.max(start, Math.min(text.length, ann.textOffset!.end))
-      if (start > cursor) {
-        out.push({ text: text.slice(cursor, start), ann: null })
-      }
-      if (end > start) {
-        out.push({ text: text.slice(start, end), ann })
-        cursor = end
-      }
-    }
-    if (cursor < text.length) {
-      out.push({ text: text.slice(cursor), ann: null })
-    }
-    return out
-  }, [text, annotations])
-
-  return (
-    <div className="whitespace-pre-wrap break-words font-sans text-[15px] leading-8 text-slate-200">
-      {segments.map((seg, i) => {
-        if (!seg.ann) return <span key={i}>{seg.text}</span>
-        const palette = HIGHLIGHT_COLORS[seg.ann.color]
-        const isFlashing = flashAnnotationId === seg.ann.id
-        return (
-          <mark
-            key={seg.ann.id}
-            onClick={(e) => {
-              const sel = window.getSelection()?.toString().trim()
-              if (sel) return
-              e.stopPropagation()
-              onClickAnnotation(seg.ann!, e.clientX, e.clientY)
-            }}
-            style={{
-              backgroundColor: palette.overlayBg,
-              borderBottom: `2px solid ${palette.overlayBorder}`,
-              color: '#f8fafc',
-            }}
-            className={`cursor-pointer rounded-sm px-0.5 transition ${
-              isFlashing ? 'ring-2 ring-white' : ''
-            }`}
-            title={seg.ann.comment || '点击查看/修改注释颜色'}
-          >
-            {seg.text}
-          </mark>
-        )
-      })}
-    </div>
-  )
 }
 
 export function DocumentReader({
@@ -1730,153 +1591,21 @@ export function DocumentReader({
 
         {/* Collapsible Minimalist Annotations Sidebar */}
         {sidebarOpen && (
-          <aside className="flex w-64 shrink-0 flex-col border-l border-slate-800/80 bg-slate-950/90 xl:w-72 2xl:w-80">
-            <div className="space-y-2.5 border-b border-slate-800/80 p-3.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-bold tracking-wide text-white">
-                  页面注释 ({annotations.length})
-                </h2>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={(e) =>
-                      openCreateAnnotation(`第 ${pageNumber} 页自由笔记`, [], e.clientX - 180, e.clientY + 12)
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-slate-700 hover:text-white"
-                    title="直接记录一条当前页笔记"
-                  >
-                    <Plus className="h-3 w-3" />
-                    记一笔
-                  </button>
-                  <button
-                    disabled={annotations.length === 0}
-                    onClick={handleExportAnnotations}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:text-white disabled:opacity-35"
-                    title="导出注释为 Markdown（源文件始终不修改）"
-                  >
-                    <Download className="h-3 w-3" />
-                    导出
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]">
-                  <button
-                    onClick={() => setSidebarScope('all')}
-                    className={`rounded-md px-2 py-0.5 transition ${
-                      sidebarScope === 'all' ? 'bg-slate-700 text-white' : 'text-slate-400'
-                    }`}
-                  >
-                    全部
-                  </button>
-                  <button
-                    onClick={() => setSidebarScope('page')}
-                    className={`rounded-md px-2 py-0.5 transition ${
-                      sidebarScope === 'page' ? 'bg-slate-700 text-white' : 'text-slate-400'
-                    }`}
-                  >
-                    第 {pageNumber} 页
-                  </button>
-                </div>
-
-                {/* Color filter dots */}
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setColorFilter('all')}
-                    className={`rounded px-1.5 py-0.5 text-[10px] ${
-                      colorFilter === 'all'
-                        ? 'bg-slate-700 text-white'
-                        : 'text-slate-500 hover:text-slate-300'
-                    }`}
-                  >
-                    全色
-                  </button>
-                  {COLOR_ORDER.map((c) => (
-                    <button
-                      key={c}
-                      onClick={() => setColorFilter(colorFilter === c ? 'all' : c)}
-                      style={{ backgroundColor: HIGHLIGHT_COLORS[c].swatch }}
-                      className={`h-3 w-3 rounded-full transition ${
-                        colorFilter === c ? 'scale-125 ring-2 ring-white' : 'opacity-65 hover:opacity-100'
-                      }`}
-                      title={`按${HIGHLIGHT_COLORS[c].name}筛选`}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-              {sidebarAnnotations.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-zinc-800/90 p-6 text-center text-xs text-zinc-500">
-                  暂无注释
-                </div>
-              ) : (
-                sidebarAnnotations.map((ann) => {
-                  const palette = HIGHLIGHT_COLORS[ann.color]
-                  return (
-                    <div
-                      key={ann.id}
-                      onClick={() => jumpToAnnotation(ann)}
-                      style={{ borderLeftColor: palette.swatch }}
-                      className="group cursor-pointer rounded-xl border border-slate-800/90 border-l-[3px] bg-slate-900/60 p-3 transition hover:border-slate-700 hover:bg-slate-900"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-slate-400">
-                          第 {ann.pageNumber} 页
-                        </span>
-                        {/* Quick inline color change dots */}
-                        <div
-                          className="flex items-center gap-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {COLOR_ORDER.map((c) => (
-                            <button
-                              key={c}
-                              onClick={() => updateAnnotationColorDirect(ann.id, c)}
-                              style={{ backgroundColor: HIGHLIGHT_COLORS[c].swatch }}
-                              className={`h-3 w-3 rounded-full transition ${
-                                ann.color === c
-                                  ? 'scale-110 ring-1 ring-white'
-                                  : 'opacity-40 hover:opacity-100'
-                              }`}
-                              title={`改为${HIGHLIGHT_COLORS[c].name}`}
-                            />
-                          ))}
-                          <button
-                            onClick={(e) => openEditAnnotation(ann, e.clientX - 160, e.clientY)}
-                            className="ml-1 rounded p-0.5 text-slate-500 hover:text-slate-100"
-                            title="编辑注释内容"
-                          >
-                            <Edit2 className="h-3 w-3" />
-                          </button>
-                          <button
-                            onClick={() => deleteAnnotation(ann.id)}
-                            className="rounded p-0.5 text-slate-500 hover:text-rose-400"
-                            title="删除注释"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <p className="mt-2 line-clamp-2 rounded bg-slate-950/70 px-2 py-1 text-[11px] italic text-slate-400">
-                        “{ann.quote}”
-                      </p>
-
-                      {ann.comment && (
-                        <MarkdownMathView
-                          content={ann.comment}
-                          compact
-                          className="mt-2 text-slate-100"
-                        />
-                      )}
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </aside>
+          <AnnotationsSidebar
+            pageNumber={pageNumber}
+            annotations={annotations}
+            sidebarAnnotations={sidebarAnnotations}
+            sidebarScope={sidebarScope}
+            colorFilter={colorFilter}
+            onChangeScope={setSidebarScope}
+            onChangeColorFilter={setColorFilter}
+            onQuickCreate={(x, y) => openCreateAnnotation(`第 ${pageNumber} 页自由笔记`, [], x, y)}
+            onExportAnnotations={handleExportAnnotations}
+            onJumpToAnnotation={jumpToAnnotation}
+            onUpdateColorDirect={updateAnnotationColorDirect}
+            onOpenEdit={openEditAnnotation}
+            onDeleteAnnotation={deleteAnnotation}
+          />
         )}
       </div>
 
@@ -2132,142 +1861,26 @@ export function DocumentReader({
 
       {/* Floating Annotation Create / Edit / Recolor Popover (Draggable) */}
       {annotationPopover && (
-        <div
-          style={{
-            left: annotationPopover.x,
-            top: Math.min(annotationPopover.y, Math.max(16, window.innerHeight - 360)),
+        <AnnotationDraftPopover
+          popover={annotationPopover}
+          editorRef={annEditorRef}
+          onStartDrag={(startX, startY, origX, origY) => {
+            popoverDragRef.current = { target: 'annotate', startX, startY, origX, origY }
           }}
-          className="fixed z-50 max-h-[85vh] w-[360px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-950/95 p-4 shadow-2xl shadow-black/85 backdrop-blur-xl"
-        >
-          <div
-            onMouseDown={(e) => {
-              popoverDragRef.current = {
-                target: 'annotate',
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: annotationPopover.x,
-                origY: annotationPopover.y,
-              }
-            }}
-            className="flex cursor-grab items-center justify-between border-b border-slate-800 pb-2.5 select-none active:cursor-grabbing"
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <Highlighter
-                className="h-4 w-4"
-                style={{ color: HIGHLIGHT_COLORS[annotationPopover.color].swatch }}
-              />
-              <span>{annotationPopover.mode === 'edit' ? '编辑注释与颜色' : '添加原位高亮注释'}</span>
-            </div>
-            <button
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={() => setAnnotationPopover(null)}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <p className="mt-2.5 line-clamp-2 rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-[11px] italic text-slate-400">
-            “{annotationPopover.quote}”
-          </p>
-
-          {/* Highlight Color Swatches */}
-          <div className="mt-3 flex items-center justify-between">
-            <span className="text-[11px] text-slate-400">高亮颜色：</span>
-            <div className="flex items-center gap-2">
-              {COLOR_ORDER.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    setAnnotationPopover((prev) => (prev ? { ...prev, color: c } : null))
-                    setActiveColor(c)
-                    if (annotationPopover.mode === 'edit' && annotationPopover.existingId) {
-                      updateAnnotationColorDirect(annotationPopover.existingId, c)
-                    }
-                  }}
-                  style={{ backgroundColor: HIGHLIGHT_COLORS[c].swatch }}
-                  className={`h-5 w-5 rounded-full transition ${
-                    annotationPopover.color === c
-                      ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-slate-950'
-                      : 'opacity-70 hover:opacity-100'
-                  }`}
-                  title={HIGHLIGHT_COLORS[c].name}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => annEditorRef.current?.openFormulaModal()}
-                className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20"
-                title="打开可视化 LaTeX 公式盒 (Ctrl+M)"
-              >
-                <Sigma className="h-3 w-3" />
-                公式盒
-              </button>
-              <button
-                type="button"
-                onClick={() => annEditorRef.current?.openSymbolPicker()}
-                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-600 hover:text-white"
-                title="中文/英文搜索 LaTeX 符号（也可直接敲 /）"
-              >
-                / 符号
-              </button>
-            </div>
-            <span className="text-[10px] text-slate-500">支持 / 搜符号，;a 加空格快输</span>
-          </div>
-
-          <MathEnhancedTextarea
-            ref={annEditorRef}
-            autoFocus
-            compact
-            rows={3}
-            value={annotationPopover.comment}
-            onChange={(next) =>
-              setAnnotationPopover((prev) => (prev ? { ...prev, comment: next } : null))
+          onSelectColor={(c) => {
+            setAnnotationPopover((prev) => (prev ? { ...prev, color: c } : null))
+            setActiveColor(c)
+            if (annotationPopover.mode === 'edit' && annotationPopover.existingId) {
+              updateAnnotationColorDirect(annotationPopover.existingId, c)
             }
-            pickerPlacement="top"
-            placeholder="输入注释内容（输 / 搜符号、;a 空格、Ctrl+M 公式盒，留空仅保留高亮）..."
-            containerClassName="mt-2"
-            className="max-h-44 w-full rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-xs leading-relaxed text-white focus-within:border-indigo-500"
-          />
-
-          <div className="mt-3 flex items-center justify-between gap-2">
-            {annotationPopover.mode === 'edit' && annotationPopover.existingId ? (
-              <button
-                type="button"
-                onClick={() => deleteAnnotation(annotationPopover.existingId!)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                删除
-              </button>
-            ) : (
-              <span />
-            )}
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setAnnotationPopover(null)}
-                className="rounded-lg border border-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={saveAnnotationPopover}
-                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-              >
-                保存注释
-              </button>
-            </div>
-          </div>
-        </div>
+          }}
+          onChangeComment={(next) =>
+            setAnnotationPopover((prev) => (prev ? { ...prev, comment: next } : null))
+          }
+          onDelete={deleteAnnotation}
+          onClose={() => setAnnotationPopover(null)}
+          onSave={saveAnnotationPopover}
+        />
       )}
     </div>
   )

@@ -1,3 +1,4 @@
+import { syncNoteSketchesToDb } from './localDb'
 import type {
   AppSettings,
   CourseFolder,
@@ -204,7 +205,26 @@ export function loadCourseNotes(folders: CourseFolder[]): CourseNote[] {
 }
 
 export function saveCourseNotes(notes: CourseNote[]): void {
-  saveJson(KEYS.courseNotes, notes)
+  // Offload heavy base64 sketch PNGs into IndexedDB so localStorage stays well under quota
+  const hasInlineSketch = notes.some(
+    (n) => typeof n.sketchDataUrl === 'string' && n.sketchDataUrl.startsWith('data:'),
+  )
+  const slimmed = notes.map((n) => {
+    if (n.sketchDataUrl && n.sketchDataUrl.startsWith('data:')) {
+      const { sketchDataUrl: _offloaded, ...rest } = n
+      void _offloaded
+      return rest as CourseNote
+    }
+    return n
+  })
+  saveJson(KEYS.courseNotes, slimmed)
+  if (hasInlineSketch || typeof indexedDB !== 'undefined') {
+    void syncNoteSketchesToDb(notes)
+  }
+}
+
+export function saveReadingStateMap(map: Record<string, DocumentReadingState>): void {
+  saveJson(KEYS.readingState, map)
 }
 
 export function loadReadingStateMap(): Record<string, DocumentReadingState> {

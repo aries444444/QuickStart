@@ -66,10 +66,12 @@ import { convertDocumentFileToPdf, convertOfficeToPdf } from './lib/convertToPdf
 import { getDesktopBridge, syncDownloadDirToDesktop } from './lib/export'
 import {
   deleteUploadedDocuments,
+  loadAllNoteSketches,
   loadAllUploadedDocuments,
   saveUploadedDocument,
   updateUploadedDocumentMeta,
 } from './lib/localDb'
+import { consolidateLearnerMemories } from './lib/learnerMemory'
 import {
   clearWorkspaceSession,
   getDocumentReadingState,
@@ -339,6 +341,31 @@ export function App() {
       const allDocs = [...validRestoredDocs, ...bundledDocs]
       setLocalFileMap(restored.fileMap)
       setDocuments(allDocs)
+
+      // Hydrate offloaded note sketches from IndexedDB and migrate any legacy inline PNGs
+      const idbSketches = await loadAllNoteSketches()
+      setCourseNotes((prev) => {
+        let needsMigrate = false
+        let changed = false
+        const hydrated = prev.map((n) => {
+          if (n.sketchDataUrl && n.sketchDataUrl.startsWith('data:')) {
+            needsMigrate = true
+            return n
+          }
+          if (!n.sketchDataUrl && idbSketches[n.id]) {
+            changed = true
+            return { ...n, sketchDataUrl: idbSketches[n.id] }
+          }
+          return n
+        })
+        if (needsMigrate) {
+          saveCourseNotes(hydrated)
+        }
+        return changed ? hydrated : prev
+      })
+
+      // Run lightweight sleep-time memory consolidation once on startup
+      consolidateLearnerMemories()
 
       if (settings.rememberReadingState) {
         const savedSession = loadWorkspaceSession()

@@ -1,9 +1,10 @@
 import type { DocumentItem } from '../types'
 
 const DB_NAME = 'quickstart_local_library_v1'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE_DOCS = 'uploaded_docs'
 const STORE_BLOBS = 'uploaded_blobs'
+const STORE_SKETCHES = 'note_sketches'
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -15,6 +16,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_BLOBS)) {
         db.createObjectStore(STORE_BLOBS)
+      }
+      if (!db.objectStoreNames.contains(STORE_SKETCHES)) {
+        db.createObjectStore(STORE_SKETCHES)
       }
     }
     req.onsuccess = () => resolve(req.result)
@@ -131,5 +135,100 @@ export async function loadAllUploadedDocuments(): Promise<{
     return result
   } catch {
     return { docs: [], fileMap: {} }
+  }
+}
+
+/** Persist heavy hand-drawn PNG data URLs in IndexedDB instead of localStorage */
+export async function saveNoteSketch(noteId: string, dataUrl: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') return
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SKETCHES, 'readwrite')
+      tx.objectStore(STORE_SKETCHES).put(dataUrl, noteId)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  } catch {
+    // Ignore IndexedDB unavailability
+  }
+}
+
+export async function deleteNoteSketch(noteId: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') return
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SKETCHES, 'readwrite')
+      tx.objectStore(STORE_SKETCHES).delete(noteId)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  } catch {
+    // Ignore
+  }
+}
+
+export async function loadAllNoteSketches(): Promise<Record<string, string>> {
+  if (typeof indexedDB === 'undefined') return {}
+  try {
+    const db = await openDb()
+    const result = await new Promise<Record<string, string>>((resolve, reject) => {
+      const tx = db.transaction(STORE_SKETCHES, 'readonly')
+      const store = tx.objectStore(STORE_SKETCHES)
+      const map: Record<string, string> = {}
+      const cursorReq = store.openCursor()
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result
+        if (cursor) {
+          if (typeof cursor.key === 'string' && typeof cursor.value === 'string') {
+            map[cursor.key] = cursor.value
+          }
+          cursor.continue()
+        }
+      }
+      tx.oncomplete = () => resolve(map)
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+    return result
+  } catch {
+    return {}
+  }
+}
+
+export async function syncNoteSketchesToDb(
+  notes: Array<{ id: string; sketchDataUrl?: string }>,
+): Promise<void> {
+  if (typeof indexedDB === 'undefined') return
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SKETCHES, 'readwrite')
+      const store = tx.objectStore(STORE_SKETCHES)
+      const activeIds = new Set<string>()
+      for (const note of notes) {
+        if (note.sketchDataUrl && note.sketchDataUrl.startsWith('data:')) {
+          activeIds.add(note.id)
+          store.put(note.sketchDataUrl, note.id)
+        }
+      }
+      // Clean up sketches belonging to deleted notes or cleared canvases
+      const keyReq = store.getAllKeys()
+      keyReq.onsuccess = () => {
+        for (const k of keyReq.result) {
+          if (typeof k === 'string' && !activeIds.has(k)) {
+            store.delete(k)
+          }
+        }
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  } catch {
+    // Ignore
   }
 }

@@ -16,7 +16,6 @@ import {
   FileCode2,
   FileOutput,
   FilePlus2,
-  FileSpreadsheet,
   FileText,
   Folder,
   FolderInput,
@@ -26,7 +25,6 @@ import {
   FolderUp,
   Heading2,
   Highlighter,
-  Image as ImageIcon,
   Italic,
   Languages,
   List,
@@ -34,7 +32,6 @@ import {
   NotebookPen,
   Pen,
   Plus,
-  Presentation,
   Quote,
   Scissors,
   Search,
@@ -64,9 +61,19 @@ import {
   resolveUniqueName,
   type FolderTreeNode,
 } from '../lib/folderHierarchy'
-import { BUILTIN_DISCIPLINE_GLOSSARY, COURSE_DISCIPLINES, getDisciplineMeta } from '../lib/glossary'
+import { COURSE_DISCIPLINES, getDisciplineMeta } from '../lib/glossary'
 import { HIGHLIGHT_COLORS } from '../lib/storage'
 import { MathEnhancedTextarea, type MathTextareaHandle } from './MathEnhancedTextarea'
+import { CourseDisciplineModal } from './library/CourseDisciplineModal'
+import { DeleteConfirmModal, type PendingDeleteTarget } from './library/DeleteConfirmModal'
+import {
+  EXPLORER_DRAG_MIME,
+  FormatIcon,
+  formatShortTime,
+  SubfolderTreeBranch,
+  type ExplorerClipboard,
+  type ExplorerContextMenu,
+} from './library/LibraryPrimitives'
 import type {
   AppSettings,
   CourseDiscipline,
@@ -134,52 +141,6 @@ interface LibraryViewProps {
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void
 }
 
-const EXPLORER_DRAG_MIME = 'application/x-qs-explorer'
-
-interface ExplorerClipboard {
-  mode: 'cut' | 'copy'
-  folderId: string
-  docIds: string[]
-  subPaths: string[]
-}
-
-interface ExplorerContextMenu {
-  x: number
-  y: number
-  target:
-    | { kind: 'blank' }
-    | { kind: 'subfolder'; fullPath: string; name: string; fileCount: number }
-    | { kind: 'doc'; doc: DocumentItem }
-}
-
-function FormatIcon({ kind, className }: { kind: DocumentKind; className?: string }) {
-  switch (kind) {
-    case 'image':
-      return <ImageIcon className={className} />
-    case 'xlsx':
-      return <FileSpreadsheet className={className} />
-    case 'pptx':
-      return <Presentation className={className} />
-    case 'markdown':
-    case 'text':
-      return <FileCode2 className={className} />
-    case 'epub':
-      return <BookOpen className={className} />
-    default:
-      return <FileText className={className} />
-  }
-}
-
-function formatShortTime(iso: string): string {
-  try {
-    const d = new Date(iso)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-  } catch {
-    return ''
-  }
-}
-
 export function LibraryView({
   folders,
   activeFolderId,
@@ -235,20 +196,7 @@ export function LibraryView({
   const [importMenuOpen, setImportMenuOpen] = useState(false)
   const [creatingDocKind, setCreatingDocKind] = useState<'markdown' | 'text' | null>(null)
   const [newDocName, setNewDocName] = useState('')
-  const [pendingDelete, setPendingDelete] = useState<
-    | { kind: 'course'; folder: CourseFolder }
-    | {
-        kind: 'subfolder'
-        folderId: string
-        fullPath: string
-        name: string
-        fileCount: number
-        subCount: number
-      }
-    | { kind: 'items'; folderId: string; docIds: string[]; subPaths: string[]; title?: string }
-    | { kind: 'notes'; noteIds: string[]; title?: string }
-    | null
-  >(null)
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget | null>(null)
 
   // Course notes management state
   const [noteQuery, setNoteQuery] = useState('')
@@ -2897,139 +2845,17 @@ export function LibraryView({
 
       {/* Course-Scoped Discipline & Custom Glossary Modal */}
       {glossaryModalOpen && activeFolder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setGlossaryModalOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#12151c] shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
-              <div className="flex items-center gap-2">
-                <Languages className="h-4 w-4 text-sky-400" />
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  {activeFolder.name} 翻译术语表
-                </h3>
-              </div>
-              <button
-                onClick={() => setGlossaryModalOpen(false)}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 overflow-y-auto p-5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3.5 py-2.5">
-                <span className="text-zinc-400">当前课程学科（仅作用于本课程，不影响其他学科）：</span>
-                <select
-                  value={activeFolder.discipline ?? 'general'}
-                  onChange={(e) =>
-                    onUpdateFolder(activeFolder.id, {
-                      discipline: e.target.value as CourseDiscipline,
-                    })
-                  }
-                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-100 outline-none"
-                >
-                  {COURSE_DISCIPLINES.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Add Custom Term */}
-              <div className="space-y-2">
-                <p className="font-medium text-zinc-300">添加本课自定义术语</p>
-                <div className="flex items-center gap-2">
-                  <input
-                    value={newGlossaryTerm}
-                    onChange={(e) => setNewGlossaryTerm(e.target.value)}
-                    placeholder="原文术语（如 compact）"
-                    className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-600"
-                  />
-                  <span className="text-zinc-500">→</span>
-                  <input
-                    value={newGlossaryTrans}
-                    onChange={(e) => setNewGlossaryTrans(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAddCourseGlossaryEntry()
-                    }}
-                    placeholder="标准译名（如 紧致）"
-                    className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-zinc-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddCourseGlossaryEntry}
-                    className="shrink-0 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white"
-                  >
-                    添加
-                  </button>
-                </div>
-              </div>
-
-              {/* Custom Terms List */}
-              <div className="space-y-1.5">
-                <p className="font-medium text-zinc-300">
-                  已添加自定义术语 ({activeFolder.glossary?.length ?? 0})
-                </p>
-                {(activeFolder.glossary?.length ?? 0) === 0 ? (
-                  <p className="rounded-lg border border-dashed border-zinc-800 px-3 py-3 text-center text-[11px] text-zinc-500">
-                    暂无自定义术语，划词翻译时也可在译文浮窗里一键收录
-                  </p>
-                ) : (
-                  <div className="max-h-40 divide-y divide-zinc-800/70 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/60">
-                    {(activeFolder.glossary ?? []).map((g) => (
-                      <div
-                        key={g.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-zinc-200">{g.term}</span>
-                          <span className="text-zinc-600">→</span>
-                          <span className="font-medium text-sky-300">{g.translation}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCourseGlossaryEntry(g.id)}
-                          className="rounded p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
-                          title="删除"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Built-in Discipline Glossary Preview */}
-              {(BUILTIN_DISCIPLINE_GLOSSARY[activeFolder.discipline ?? 'general']?.length ?? 0) >
-                0 && (
-                <div className="space-y-1.5">
-                  <p className="font-medium text-zinc-400">
-                    「{getDisciplineMeta(activeFolder.discipline).label}」内置学科词库（
-                    {BUILTIN_DISCIPLINE_GLOSSARY[activeFolder.discipline ?? 'general'].length} 词自动生效）
-                  </p>
-                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-zinc-800/70 bg-zinc-950/40 p-2.5">
-                    {BUILTIN_DISCIPLINE_GLOSSARY[activeFolder.discipline ?? 'general']
-                      .slice(0, 36)
-                      .map(([term, trans]) => (
-                        <span
-                          key={term}
-                          className="rounded border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[10px] text-zinc-300"
-                        >
-                          {term} → <span className="text-sky-300">{trans}</span>
-                        </span>
-                      ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <CourseDisciplineModal
+          folder={activeFolder}
+          newTerm={newGlossaryTerm}
+          newTrans={newGlossaryTrans}
+          onChangeNewTerm={setNewGlossaryTerm}
+          onChangeNewTrans={setNewGlossaryTrans}
+          onChangeDiscipline={(discipline) => onUpdateFolder(activeFolder.id, { discipline })}
+          onAddEntry={handleAddCourseGlossaryEntry}
+          onRemoveEntry={handleRemoveCourseGlossaryEntry}
+          onClose={() => setGlossaryModalOpen(false)}
+        />
       )}
 
       {/* Windows Explorer Right-Click Context Menu */}
@@ -3306,211 +3132,40 @@ export function LibraryView({
 
       {/* Unified Blurred-Backdrop Delete Confirmation Dialog (Courses / Folders / Files / Notes) */}
       {pendingDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
-          onClick={() => setPendingDelete(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#12151c] p-5 shadow-2xl"
-          >
-            <h3 className="text-sm font-semibold text-zinc-100">
-              {pendingDelete.kind === 'course'
-                ? `确认删除课程「${pendingDelete.folder.name}」？`
-                : pendingDelete.kind === 'subfolder'
-                  ? `确认删除文件夹「${pendingDelete.name}」？`
-                  : pendingDelete.kind === 'notes'
-                    ? pendingDelete.noteIds.length === 1 && pendingDelete.title
-                      ? `确认删除笔记「${pendingDelete.title}」？`
-                      : `确认删除选中的 ${pendingDelete.noteIds.length} 篇笔记？`
-                    : pendingDelete.docIds.length === 1 &&
-                        pendingDelete.subPaths.length === 0 &&
-                        pendingDelete.title
-                      ? `确认删除「${pendingDelete.title}」？`
-                      : `确认删除选中的 ${pendingDelete.docIds.length + pendingDelete.subPaths.length} 项？`}
-            </h3>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-              {pendingDelete.kind === 'course'
-                ? `将移除该课程内的 ${
-                    documents.filter((d) => d.folderId === pendingDelete.folder.id).length
-                  } 个文件副本与 ${
-                    notes.filter((n) => n.folderId === pendingDelete.folder.id).length
-                  } 篇笔记，不会影响电脑中的原始文件。`
-                : pendingDelete.kind === 'subfolder'
-                  ? pendingDelete.fileCount === 0 && pendingDelete.subCount === 0
-                    ? '将删除该空文件夹。'
-                    : `将一并移除其中的 ${
-                        pendingDelete.subCount > 0 ? `${pendingDelete.subCount} 个子文件夹和 ` : ''
-                      }${pendingDelete.fileCount} 个文件副本，不会影响电脑中的原始文件。`
-                  : pendingDelete.kind === 'notes'
-                    ? '删除后该笔记内容将从本地移除，无法撤销。'
-                    : `将从当前课程移除${
-                        pendingDelete.subPaths.length > 0
-                          ? ` ${pendingDelete.subPaths.length} 个文件夹`
-                          : ''
-                      }${
-                        pendingDelete.subPaths.length > 0 && pendingDelete.docIds.length > 0
-                          ? '和'
-                          : ''
-                      }${
-                        pendingDelete.docIds.length > 0
-                          ? ` ${pendingDelete.docIds.length} 个文件副本`
-                          : ''
-                      }及相关批注，不会影响电脑中的原始文件。`}
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingDelete(null)}
-                className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = pendingDelete
-                  setPendingDelete(null)
-                  if (target.kind === 'course') {
-                    onDeleteFolder(target.folder.id)
-                  } else if (target.kind === 'subfolder') {
-                    if (onDeleteSubfolder(target.folderId, target.fullPath)) {
-                      setCurrentSubPath((prev) =>
-                        remapPathAfterSubfolderDelete(prev, target.fullPath),
-                      )
-                      clearSelection()
-                    }
-                  } else if (target.kind === 'notes') {
-                    onDeleteNotes(target.noteIds)
-                    setSelectedNoteIds(new Set())
-                    if (activeNoteId && target.noteIds.includes(activeNoteId)) {
-                      setActiveNoteId(null)
-                    }
-                  } else {
-                    if (target.docIds.length > 0) {
-                      onDeleteDocs(target.docIds)
-                    }
-                    for (const sp of target.subPaths) {
-                      if (onDeleteSubfolder(target.folderId, sp)) {
-                        setCurrentSubPath((prev) => remapPathAfterSubfolderDelete(prev, sp))
-                      }
-                    }
-                    clearSelection()
-                  }
-                }}
-                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
-              >
-                确认删除
-              </button>
-            </div>
-          </div>
-        </div>
+        <DeleteConfirmModal
+          pendingDelete={pendingDelete}
+          documents={documents}
+          notes={notes}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={(target) => {
+            setPendingDelete(null)
+            if (target.kind === 'course') {
+              onDeleteFolder(target.folder.id)
+            } else if (target.kind === 'subfolder') {
+              if (onDeleteSubfolder(target.folderId, target.fullPath)) {
+                setCurrentSubPath((prev) => remapPathAfterSubfolderDelete(prev, target.fullPath))
+                clearSelection()
+              }
+            } else if (target.kind === 'notes') {
+              onDeleteNotes(target.noteIds)
+              setSelectedNoteIds(new Set())
+              if (activeNoteId && target.noteIds.includes(activeNoteId)) {
+                setActiveNoteId(null)
+              }
+            } else {
+              if (target.docIds.length > 0) {
+                onDeleteDocs(target.docIds)
+              }
+              for (const sp of target.subPaths) {
+                if (onDeleteSubfolder(target.folderId, sp)) {
+                  setCurrentSubPath((prev) => remapPathAfterSubfolderDelete(prev, sp))
+                }
+              }
+              clearSelection()
+            }
+          }}
+        />
       )}
-    </div>
-  )
-}
-
-function SubfolderTreeBranch({
-  folderId,
-  nodes,
-  activeFolderId,
-  currentSubPath,
-  expandedKeys,
-  dragOverKey,
-  onToggleExpand,
-  onNavigate,
-  onDragOverKey,
-  onDropTarget,
-}: {
-  folderId: string
-  nodes: FolderTreeNode[]
-  activeFolderId: string
-  currentSubPath: string
-  expandedKeys: Set<string>
-  dragOverKey: string | null
-  onToggleExpand: (key: string) => void
-  onNavigate: (subPath: string) => void
-  onDragOverKey: (key: string | null) => void
-  onDropTarget: (targetSubPath: string, dt: DataTransfer) => void
-}) {
-  return (
-    <div className="space-y-0.5 pl-3.5">
-      {nodes.map((node) => {
-        const key = `sub:${folderId}:${node.fullPath}`
-        const isExpanded = expandedKeys.has(key)
-        const isActive = activeFolderId === folderId && currentSubPath === node.fullPath
-        const isDropTarget = dragOverKey === key
-        const hasChildren = node.children.length > 0
-
-        return (
-          <div key={key} className="space-y-0.5">
-            <div
-              onClick={() => onNavigate(node.fullPath)}
-              onDragOver={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                onDragOverKey(key)
-              }}
-              onDragLeave={() => onDragOverKey(null)}
-              onDrop={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                onDropTarget(node.fullPath, e.dataTransfer)
-              }}
-              className={`flex cursor-pointer items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[11.5px] transition ${
-                isDropTarget
-                  ? 'bg-blue-500/15 text-blue-200 ring-1 ring-blue-500/50'
-                  : isActive
-                    ? 'bg-zinc-800/90 text-zinc-100'
-                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
-              }`}
-            >
-              <div className="flex min-w-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onToggleExpand(key)
-                  }}
-                  className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 ${
-                    !hasChildren ? 'invisible' : ''
-                  }`}
-                >
-                  {isExpanded ? (
-                    <ChevronDown className="h-2.5 w-2.5" />
-                  ) : (
-                    <ChevronRight className="h-2.5 w-2.5" />
-                  )}
-                </button>
-                {isActive ? (
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-300/90" />
-                ) : (
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-amber-300/65" />
-                )}
-                <span className="truncate">{node.name}</span>
-              </div>
-              {node.totalDocCount > 0 && (
-                <span className="shrink-0 text-[10px] text-zinc-500">{node.totalDocCount}</span>
-              )}
-            </div>
-
-            {isExpanded && hasChildren && (
-              <SubfolderTreeBranch
-                folderId={folderId}
-                nodes={node.children}
-                activeFolderId={activeFolderId}
-                currentSubPath={currentSubPath}
-                expandedKeys={expandedKeys}
-                dragOverKey={dragOverKey}
-                onToggleExpand={onToggleExpand}
-                onNavigate={onNavigate}
-                onDragOverKey={onDragOverKey}
-                onDropTarget={onDropTarget}
-              />
-            )}
-          </div>
-        )
-      })}
     </div>
   )
 }
